@@ -1,0 +1,556 @@
+// Fixed-function implementation of the original-look draw queue.
+// The caller owns a current Pinedra GL context and outlives the renderer.
+#include "engine/render/Renderer.h"
+#include "engine/render/DepthPull.h"
+#include "pinedra_gl.h"
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <tuple>
+#ifdef MDK_CPU_BENCH
+#include "SoftwareBench.h"
+#endif
+
+namespace Mdk::Engine::Render {
+namespace {
+constexpr int StreamMesh = 0, CanvasMesh = 1;
+constexpr int StreamLimit = 1 << 18;
+struct DrawItem {
+    int mesh, first, count;
+    Material material;
+    int frame;
+    Matrix4x4 world;
+    Primitive primitive;
+    DepthBand band;
+};
+using Queue = std::vector<DrawItem>;
+using Key = std::tuple<int, int, int, int>; // image, palette, frames, frame
+
+void checkImage(int w, int h, int channels, std::span<const byte> data)
+{
+    if (w <= 0 || h <= 0 || uint64_t(w) * h * channels != data.size())
+        throw ArgumentException(std::format("Invalid Pinedra image {}x{} x {} channels, {} bytes",w,h,channels,data.size()));
+}
+
+void matrix(Matrix4x4 m)
+{
+    // MDK row-major row vectors map directly to GL column-major column vectors.
+    // The third output must change from [0,w] to [-w,w].
+    m.M13 = 2*m.M13 - m.M14; m.M23 = 2*m.M23 - m.M24;
+    m.M33 = 2*m.M33 - m.M34; m.M43 = 2*m.M43 - m.M44;
+    float values[16];
+    static_assert(sizeof values == sizeof m);
+    std::memcpy(values, &m, sizeof m);
+    glLoadMatrixf(values);
+}
+
+[[maybe_unused]] uint tint(uint c, Vector4 colour)
+{
+    auto channel = [](uint v, float scale) {
+        return static_cast<byte>(std::clamp(float(v & 255) * scale, 0.f, 255.f) + .5f);
+    };
+    return Vertex::Rgba(channel(c, colour.X), channel(c>>8, colour.Y),
+                        channel(c>>16, colour.Z), channel(c>>24, colour.W));
+}
+}
+
+struct Renderer::Inset {
+    View view;
+    RectangleF area;
+    InsetContent content;
+    InsetLayer layer;
+    Queue items;
+};
+
+struct Renderer::PinedraState {
+    Queue scene;
+    std::vector<std::unique_ptr<Inset>> insets;
+    std::map<Key, GLuint> cache;
+    std::vector<uint> colours;
+    std::vector<uint> video;
+    std::set<Key> dirty;
+    std::vector<int> capacities;
+    GLuint bound = 0;
+    bool hasFrame = false;
+    std::optional<DepthBand> band;
+
+    template<class Test> void discard(Test test)
+    {
+        for (auto it = cache.begin(); it != cache.end();) {
+            if (!test(std::get<0>(it->first), std::get<1>(it->first))) { ++it; continue; }
+            glDeleteTextures(1, &it->second);
+            if (bound == it->second) bound = 0;
+            dirty.erase(it->first);
+            it = cache.erase(it);
+        }
+    }
+
+    // MDK stores four extra columns for the wrap. Drop these, repeat horizontally,
+    // and add the two solid boundary rows on the non-repeating sky.
+    void panoramaTexture(const std::vector<Image>& images, const Render::Panorama& p, bool mirror)
+    {
+        const int texture = mirror ? p.MirrorSky : p.Sky;
+        const Key key{texture,p.Palette,0,int(mirror)};
+        auto [it,fresh] = cache.try_emplace(key,0);
+        if (fresh) glGenTextures(1,&it->second);
+        bound = it->second;
+        glBindTexture(GL_TEXTURE_2D,bound);
+        if (!fresh && !dirty.erase(key)) return;
+        const auto& src = images.at(texture);
+        int w = int(p.WrapWidth), pad = mirror ? 0 : 1, h = src.height + 2*pad;
+        auto pal = images.at(p.Palette).pixels;
+        if (src.channels != 1 || w < 1 || w > src.width || w > 2048 || h > 2048 || pal.size()!=1024)
+            throw ArgumentException("Invalid panorama");
+        std::vector<byte> pixels(w*h);
+        if (!mirror) {
+            std::fill_n(pixels.begin(),w,byte(p.TopColour));
+            std::fill_n(pixels.end()-w,w,byte(p.BottomColour));
+        }
+        for (int y=0; y<src.height; ++y)
+            std::copy_n(src.pixels.data()+y*src.width,w,pixels.data()+(y+pad)*w);
+        for (int i=0; i<256; ++i) pal[4*i+3]=255;
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,mirror ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+        glColorTableEXT(GL_TEXTURE_2D,GL_RGBA,256,GL_RGBA,GL_UNSIGNED_BYTE,pal.data());
+        glTexImage2D(GL_TEXTURE_2D,0,GL_COLOR_INDEX8_EXT,w,h,0,GL_COLOR_INDEX,GL_UNSIGNED_BYTE,pixels.data());
+    }
+
+    static Vector2 angular(Vector3 d, const Render::Panorama& p, float shift, int pad)
+    {
+        constexpr float turns = 1.f / (2.f * MathF::PI);
+        const float u = std::atan2(d.X,d.Y)*turns + p.Offset/p.WrapWidth;
+        const float row = p.HorizonRow - std::atan2(d.Z,std::sqrt(d.X*d.X+d.Y*d.Y))*turns*p.WrapWidth;
+        return {u, (row + shift + pad)/(p.Height+2*pad)};
+    }
+    static void unwrap(Vertex& v, float u) {
+        if (v.Uv.X-u > .5f) v.Uv.X -= 1.f;
+        else if (v.Uv.X-u < -.5f) v.Uv.X += 1.f;
+    }
+    std::vector<Vertex> projected;
+    void skyGrid(const Render::Panorama& p, const View& view)
+    {
+        const auto m = view.Camera ? view.Camera->SkyDirections() : view.ClipToDirection;
+        // Interpolate the angular map on a screen grid. Unwrap each cell locally
+        // so triangles straddling +/- pi never sample the panorama backwards.
+        constexpr int nx=20, ny=15;
+        std::array<Vertex,nx+1> last;
+        projected.clear();
+        projected.reserve(nx*ny*6);
+        for (int y=0; y<=ny; ++y) {
+            Vertex left,upperLeft;
+            for (int x=0; x<=nx; ++x) {
+                Vector3 pos(2.f*x/nx-1,2.f*y/ny-1,1);
+                Vertex pt(pos,angular(Vector3::Transform(pos,m),p,0,1));
+                if (x && y) {
+                    auto a=upperLeft, b=last[x], c=left;
+                    unwrap(a,pt.Uv.X); unwrap(b,pt.Uv.X); unwrap(c,pt.Uv.X);
+                    projected.insert(projected.end(),{a,b,pt,a,pt,c});
+                }
+                if (y) upperLeft=last[x];
+                last[x]=left=pt;
+            }
+        }
+    }
+
+    void sky(const std::vector<Image>& images, const Render::Panorama& p, const View& view, RenderStats& stats)
+    {
+        panoramaTexture(images,p,false);
+        skyGrid(p,view);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
+        glEnable(GL_TEXTURE_2D);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        matrix(Matrix4x4::Identity());
+        const auto* v = projected.data();
+        glVertexPointer(3,GL_FLOAT,sizeof(Vertex), &v->Position);
+        glTexCoordPointer(2,GL_FLOAT,sizeof(Vertex), &v->Uv);
+        glColorPointer(4,GL_UNSIGNED_BYTE,sizeof(Vertex), &v->Colour);
+        glDrawArrays(GL_TRIANGLES,0,int(projected.size()));
+        ++stats.DrawCalls;
+        stats.Triangles += int(projected.size()/3);
+    }
+
+    void bind(const std::vector<Image>& images, const Material& m, int frame)
+    {
+        const int frames = std::max(1, m.FrameCount);
+        if (frame < 0 || frame >= frames) throw ArgumentException("Invalid animated texture frame");
+        const auto& image = images.at(m.Texture);
+        if (image.width > 2048 || image.height % frames || image.height / frames > 2048)
+            throw ArgumentException("Frame exceeds the GL texture size");
+        const auto key = Key{m.Texture, m.Palette, frames, frame};
+        auto [it, fresh] = cache.try_emplace(key, 0);
+        GLuint& id = it->second;
+        if (fresh) glGenTextures(1, &id);
+        if (bound != id) {
+            glBindTexture(GL_TEXTURE_2D, id);
+            bound = id;
+        }
+        if (!fresh && !dirty.erase(key)) return;
+        // A separate texture per used frame keeps repeating UVs inside that frame.
+        const int w = image.width, h = image.height / frames;
+        auto pixels = image.pixels.data() + size_t(frame) * w * h * image.channels;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        const bool stream = frames == 1 && image.channels == 1 &&
+                            (image.stream || (m.Pass == Pass::Overlay && w >= 320 && h >= 200));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, stream ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, stream ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        // Menu and fall animations: the driver's clamped BGRA subimage path
+        // streams rows directly instead of re-tiling a padded texture every time.
+        if (stream) {
+            const auto& palette = images.at(m.Palette).pixels;
+            if (palette.size() != 1024) throw ArgumentException("Expected 256 palette entries");
+            uint table[256]{};
+            for (int i=1; i<256; ++i)
+                table[i] = Vertex::Rgba(palette[i*4+2],palette[i*4+1],palette[i*4],image.paletteAlpha ? palette[i*4+3] : 255);
+            video.resize(size_t(w)*h);
+            for (size_t i=0; i<video.size(); ++i) video[i] = table[pixels[i]];
+            if (fresh) glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,GL_BGRA,GL_UNSIGNED_BYTE,video.data());
+        } else if (image.channels == 1) {
+            auto palette = images.at(m.Palette).pixels;
+            if (palette.size() != 1024) throw ArgumentException("Expected 256 palette entries");
+            for (int i = 0; i < 256; ++i) palette[4*i+3] = i ? 255 : 0;
+            glColorTableEXT(GL_TEXTURE_2D, GL_RGBA, 256, GL_RGBA, GL_UNSIGNED_BYTE, palette.data());
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_COLOR_INDEX8_EXT, w, h, 0, GL_COLOR_INDEX, GL_UNSIGNED_BYTE, pixels);
+        } else {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        }
+    }
+};
+
+Renderer::Renderer(void (*swap)()) : _state(std::make_unique<PinedraState>())
+{
+    if (swap) _present = [swap](const auto&) { swap(); };
+    CreateDynamicMesh(StreamLimit);
+    CreateDynamicMesh(4096 * 6);
+#ifndef MDK_CPU_BENCH
+    glViewport(0, 0, _targetWidth, _targetHeight);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    // At 640 pixels the SDK uses compact rows until a back-buffer copy
+    // requests a texture-compatible stride. Prime that once, before the first
+    // swap. Front-buffer copies alone would read the entire image on the ARM.
+    glClear(GL_COLOR_BUFFER_BIT);
+    glWindowPos2i(0,0);
+    glCopyPixels(0,0,1,1,GL_COLOR);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glFrontFace(GL_CW);
+    glDepthFunc(GL_LEQUAL);
+    glAlphaFunc(GL_GREATER, 0);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+#endif
+}
+// This target has one fixed display profile and uploads original textures lazily.
+std::vector<GpuBackend> Renderer::Backends() { return {GpuBackend::Auto}; }
+void Renderer::SetVSync(Render::VSync) { _vsync = Render::VSync::On; }
+int Renderer::AutoPercent(uint, uint) { return FullScale; }
+void Renderer::SetQuality(EffectQuality) { _quality = EffectQuality::Mobile; }
+void Renderer::Prepare(const Material& material)
+{
+#ifndef MDK_CPU_BENCH
+    // Only explicit streams can be primed here. The level loader also
+    // prepares materials belonging to arenas the player may never see.
+    if (material.Texture != Material::None && _textures.at(material.Texture).stream)
+        _state->bind(_textures,material,0);
+#else
+    (void)material;
+#endif
+}
+long long Renderer::ColourBytes() const { return 0; } // no enhanced mip chains
+void Renderer::Replace(const Material&, int, int, std::vector<byte>) {}
+void Renderer::ReplaceImage(int, int, int, int, std::vector<byte>) {}
+Renderer::~Renderer() { _state->discard([](int, int){return true;}); }
+float Renderer::AspectRatio() const { return float(_targetWidth) / _targetHeight; }
+RectangleF Renderer::CanvasSafeArea() const { return {0, 0, CanvasWidth(), CanvasHeight}; }
+Vector2 Renderer::CanvasPoint(float x, float y) const { return Vector2{x,y} * (CanvasHeight / _targetHeight); }
+
+int Renderer::CreateIndexTexture(int w, int h, std::span<const byte> data)
+{
+    checkImage(w, h, 1, data);
+    _textures.push_back({w, h, 1, {data.begin(), data.end()}});
+    return int(_textures.size()) - 1;
+}
+int Renderer::CreateStreamTexture(int w, int h, std::span<const byte> data, bool paletteAlpha)
+{
+    int id = CreateIndexTexture(w,h,data);
+    _textures[id].stream = true;
+    _textures[id].paletteAlpha = paletteAlpha;
+    return id;
+}
+int Renderer::CreateRgbaTexture(int w, int h, std::span<const byte> data)
+{
+    checkImage(w, h, 4, data);
+    _textures.push_back({w, h, 4, {data.begin(), data.end()}});
+    return int(_textures.size()) - 1;
+}
+int Renderer::CreatePalette(std::span<const byte> data) { return CreateRgbaTexture(256, 1, data); }
+void Renderer::UpdateTexture(int id, int w, int h, std::span<const byte> data)
+{
+    auto& image = _textures.at(id);
+    checkImage(w, h, image.channels, data);
+    if (image.width != w || image.height != h) throw ArgumentException("Texture size changed");
+    if (std::equal(data.begin(), data.end(), image.pixels.begin())) return;
+    std::copy(data.begin(), data.end(), image.pixels.begin());
+    for (const auto& [key,handle] : _state->cache)
+        if (std::get<0>(key) == id || std::get<1>(key) == id) _state->dirty.insert(key);
+}
+void Renderer::Release(Scope scope)
+{
+    if (scope.Buffers < 2 || scope.Buffers > Mark().Buffers || scope.Textures < 0 || scope.Textures > Mark().Textures)
+        throw ArgumentException("Invalid Pinedra scope");
+    _state->discard([scope](int t, int p){return t >= scope.Textures || p >= scope.Textures;});
+    _textures.resize(scope.Textures);
+    _buffers.resize(scope.Buffers);
+    _state->capacities.resize(scope.Buffers);
+    Panorama.reset();
+    _state->hasFrame = false;
+    Backdrop = Render::Backdrop::Sky;
+    Lighting.reset();
+    _lights.Clear();
+}
+int Renderer::CreateDynamicMesh(int capacity)
+{
+    if (capacity < 0) throw ArgumentException("Negative mesh capacity");
+    _buffers.emplace_back().reserve(capacity);
+    _state->capacities.push_back(capacity);
+    return int(_buffers.size()) - 1;
+}
+int Renderer::CreateMesh(std::span<const Vertex> vertices)
+{
+    const int id = CreateDynamicMesh(int(vertices.size()));
+    UpdateMesh(id, vertices);
+    return id;
+}
+void Renderer::UpdateMesh(int mesh, std::span<const Vertex> vertices)
+{
+    if (vertices.size() > size_t(_state->capacities.at(mesh))) throw ArgumentException("Mesh overflow");
+    _buffers.at(mesh).assign(vertices.begin(), vertices.end());
+}
+std::span<Vertex> Renderer::Stream(int count, int& mesh, int& first)
+{
+    auto& vertices = _buffers[StreamMesh];
+    mesh = StreamMesh;
+    first = int(vertices.size());
+    if (count < 0 || count > StreamLimit - first) return {};
+    vertices.resize(first + count);
+    return std::span<Vertex>(vertices).subspan(first, count);
+}
+void Renderer::Draw(int mesh, int first, int count, const Material& m, int frame)
+{
+    Draw(mesh, first, count, m, frame, Matrix4x4::Identity());
+}
+void Renderer::Draw(int mesh, int first, int count, const Material& m, int frame, const Matrix4x4& world)
+{
+    auto& q = _open ? _open->items : _state->scene;
+    if (!q.empty()) {
+        auto& last = q.back();
+        if (last.mesh == mesh && last.first + last.count == first && last.primitive == Primitive::Triangles &&
+            last.frame == frame && last.band == Band && last.material == m && last.world == world) {
+            last.count += count;
+            return;
+        }
+    }
+    q.push_back({mesh, first, count, m, frame, world, Primitive::Triangles, Band});
+}
+void Renderer::DrawLines(int mesh, int first, int count, const Material& m)
+{
+    auto& q = _open ? _open->items : _state->scene;
+    q.push_back({mesh, first, count, m, 0, {}, Primitive::Lines, Band});
+}
+
+void Renderer::BeginInset(const View& view, RectangleF area, InsetContent content, InsetLayer layer)
+{
+    _open = _state->insets.emplace_back(std::make_unique<Inset>(Inset{view,area,content,layer,{}})).get();
+}
+
+void Renderer::AddQuad(RectangleF r, Vector2 a, Vector2 b, const Material& m)
+{
+    auto& v = _buffers[CanvasMesh];
+    if (v.size() >= 4096 * 6) return;
+    const auto pt = [&](float x, float y, float u, float t) {
+        return Vertex({2*x/CanvasWidth()-1, 1-2*y/CanvasHeight, 0}, {u,t});
+    };
+    Vertex tl=pt(r.Left(),r.Top(),a.X,a.Y), tr=pt(r.Right(),r.Top(),b.X,a.Y);
+    Vertex br=pt(r.Right(),r.Bottom(),b.X,b.Y), bl=pt(r.Left(),r.Bottom(),a.X,b.Y);
+    const int start = int(v.size());
+    v.insert(v.end(), {tl,tr,br,tl,br,bl});
+    Draw(CanvasMesh, start, 6, m);
+}
+void Renderer::DrawImage(int t, int p, Vector2 size, RectangleF src, RectangleF dst, Vector4 colour)
+{
+    AddQuad(dst, Vector2(src.Left(),src.Top()) / size, Vector2(src.Right(),src.Bottom()) / size,
+            Material(t,p,colour,1,Pass::Overlay));
+}
+void Renderer::FillRect(RectangleF r, Vector4 c) { AddQuad(r, {}, {}, Material::Flat(c,Pass::Overlay)); }
+void Renderer::AddRect(RectangleF r, Vector4 c)
+{
+    auto m = Material::Flat(c,Pass::Overlay);
+    m.Blend = Blend::Add;
+    AddQuad(r, {}, {}, m);
+}
+void Renderer::FrameRect(RectangleF r, float w, Vector4 c)
+{
+    FillRect({r.X,r.Y,r.Width,w}, c);
+    FillRect({r.X,r.Bottom()-w,r.Width,w}, c);
+    FillRect({r.X,r.Y+w,w,r.Height-2*w}, c);
+    FillRect({r.Right()-w,r.Y+w,w,r.Height-2*w}, c);
+}
+
+void Renderer::Present(const View& view, Vector4 clear, const std::optional<std::string>& screenshot)
+{
+    if (Overlay) Overlay();
+    _stats = {};
+#ifdef MDK_CPU_BENCH
+    if (screenshot) {
+        const auto* sky = Panorama && Backdrop == Render::Backdrop::Sky ? &*Panorama : nullptr;
+        if (sky) _state->skyGrid(*sky,view);
+        Software::measure(view,clear,_state->scene,_buffers,_textures,sky,_state->projected,
+                          _state->insets.size(),*screenshot);
+    }
+#else
+    glDepthMask(GL_TRUE);
+    glClearColor(clear.X,clear.Y,clear.Z,clear.W);
+    if (Backdrop == Render::Backdrop::Keep && _state->hasFrame) {
+        // The back buffer can be several frames old. Copy the last presented
+        // colour surface on the GPU only when the scripts request it.
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_TEXTURE_2D);
+        glReadBuffer(GL_FRONT);
+        glWindowPos2i(0,0);
+        glCopyPixels(0,0,_targetWidth,_targetHeight,GL_COLOR);
+        glReadBuffer(GL_BACK);
+    } else {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+    auto render = [&](const Queue& q, const View& camera, bool canvas) {
+        for (auto pass : {Pass::Solid, Pass::DoubleSided, Pass::Mirror, Pass::Blended, Pass::OnTop, Pass::Overlay}) {
+            if ((pass == Pass::Overlay) != canvas) continue;
+            bool first = true;
+            const bool blend = canvas || pass == Pass::Blended;
+            const bool depth = !canvas && pass != Pass::OnTop;
+            for (const auto& d : q) {
+                const auto& m = d.material;
+                if (m.Pass != pass || !d.count) continue;
+                if (first) {
+                    (pass == Pass::Solid ? glEnable : glDisable)(GL_CULL_FACE);
+                    (depth ? glEnable : glDisable)(GL_DEPTH_TEST);
+                    glDepthMask(depth && !blend ? GL_TRUE : GL_FALSE);
+                    (blend ? glEnable : glDisable)(GL_BLEND);
+                    first = false;
+                }
+                if (blend) glBlendFunc(GL_SRC_ALPHA, m.Blend == Blend::Add ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+                if (depth && _state->band != d.band) {
+                    const auto range = DepthBands::Of(d.band);
+                    glDepthRangef(range.Min,range.Max);
+                    _state->band = d.band;
+                }
+                const auto& mesh = _buffers.at(d.mesh);
+                if (d.first < 0 || d.count < 0 || size_t(d.first) + d.count > mesh.size())
+                    throw ArgumentException("Pinedra mesh draw out of bounds");
+                auto v = mesh.data() + d.first;
+                auto transform = d.world;
+                if (!canvas) {
+                    if (m.DepthLayer || d.primitive == Primitive::Lines)
+                        transform = transform * DepthPull::Of(camera.Position, d.primitive, m.DepthLayer);
+                    transform = transform * camera.ViewProjection;
+                }
+                matrix(transform);
+                if (pass == Pass::Mirror) {
+                    if (!Panorama) continue;
+                    _state->panoramaTexture(_textures,*Panorama,true);
+                    glEnable(GL_TEXTURE_2D);
+                    glDisable(GL_ALPHA_TEST);
+                    auto& mapped = _state->projected;
+                    mapped.assign(v,v+d.count);
+                    for (int i=0; i<d.count; ++i) {
+                        auto& pt = mapped[i];
+                        auto ray = Vector3::Transform(pt.Position,d.world) - camera.Position;
+                        pt.Uv = PinedraState::angular(ray,*Panorama,m.RowShift,0);
+                        pt.Colour = Vertex::White;
+                        if (i%3) PinedraState::unwrap(pt,mapped[i-i%3].Uv.X);
+                    }
+                    v = mapped.data();
+                } else if (m.Texture == Material::None) {
+                    glDisable(GL_TEXTURE_2D);
+                    glDisable(GL_ALPHA_TEST);
+                } else {
+                    _state->bind(_textures, m, d.frame);
+                    glEnable(GL_TEXTURE_2D);
+                    glEnable(GL_ALPHA_TEST);
+                }
+                glVertexPointer(3,GL_FLOAT,sizeof(Vertex), &v->Position);
+                glTexCoordPointer(2,GL_FLOAT,sizeof(Vertex), &v->Uv);
+                if (m.Colour == Vector4::One()) {
+                    glColorPointer(4,GL_UNSIGNED_BYTE,sizeof(Vertex), &v->Colour);
+                } else {
+                    auto& colours = _state->colours;
+                    colours.resize(d.count);
+                    for (int i=0; i<d.count; ++i) colours[i] = tint(v[i].Colour, m.Colour);
+                    glColorPointer(4,GL_UNSIGNED_BYTE,0,colours.data());
+                }
+                // At long range the eye-space pull can quantize to the wall's
+                // depth. Keep a minimum separation for authored decal layers.
+                const bool layered = depth && m.DepthLayer > 0 && d.primitive == Primitive::Triangles;
+                if (layered) {
+                    glPolygonOffset(0.f,-32.f*m.DepthLayer);
+                    glEnable(GL_POLYGON_OFFSET_FILL);
+                }
+                glDrawArrays(d.primitive == Primitive::Lines ? GL_LINES : GL_TRIANGLES, 0, d.count);
+                if (layered) glDisable(GL_POLYGON_OFFSET_FILL);
+                ++_stats.DrawCalls;
+                if (d.primitive == Primitive::Triangles) _stats.Triangles += d.count / 3;
+            }
+        }
+    };
+    auto insets = [&](InsetLayer layer) {
+        for (const auto& inset : _state->insets) {
+            if (inset->layer != layer) continue;
+            const auto& a = inset->area;
+            const float scale = _targetHeight / CanvasHeight;
+            const int x = int(a.X*scale), y = int(_targetHeight - a.Bottom()*scale);
+            const int w = int(std::ceil(a.Width*scale)), h = int(std::ceil(a.Height*scale));
+            if (w <= 0 || h <= 0) continue;
+            glViewport(x,y,w,h);
+            glScissor(x,y,w,h);
+            glEnable(GL_SCISSOR_TEST);
+            glDepthMask(GL_TRUE);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            if (inset->content == InsetContent::Scene && Panorama)
+                _state->sky(_textures,*Panorama,inset->view,_stats);
+            render(inset->content == InsetContent::Scene ? _state->scene : inset->items, inset->view, false);
+            glDisable(GL_SCISSOR_TEST);
+            glViewport(0,0,_targetWidth,_targetHeight);
+        }
+    };
+    if (Panorama && Backdrop == Render::Backdrop::Sky)
+        _state->sky(_textures,*Panorama,view,_stats);
+    render(_state->scene, view, false);
+    insets(InsetLayer::UnderCanvas);
+    render(_state->scene, view, true);
+    insets(InsetLayer::OverCanvas);
+    auto start = std::chrono::steady_clock::now();
+    _present(screenshot);
+    _state->hasFrame = true;
+    _stats.GpuWait = std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-start).count();
+#endif
+    _state->scene.clear();
+    _state->insets.clear();
+    _open = nullptr;
+    Band = DepthBand::Front;
+    _buffers[StreamMesh].clear();
+    _buffers[CanvasMesh].clear();
+}
+} // namespace Mdk::Engine::Render

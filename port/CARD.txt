@@ -1,0 +1,35 @@
+MDK Video · Pinedra test for MiSTer
+===================================
+
+This rendering test has its own synthetic scene and needs no game data.
+It runs 120 warmup frames and 600 measured frames. Start or Esc exits early.
+The moving bar advances one tick per swap. The Pinedra overlay shows timing.
+
+Copy mdk-video and Scripts to /media/fat. Run mdk_video_setup from Scripts
+once. This installs the SDK launcher in linux/user-startup.sh and adds two
+shortcuts in Other. Running that script with --off removes the shortcuts
+and stops and unregisters the launcher.
+
+Both shortcuts use a 640 x 480 framebuffer, one swap per refresh and the
+125 MHz Pinedra SDK core. No ARM overclock is requested.
+
+MDK Video HDMI requests 60 Hz on a compatible display. HDMI output size is
+set by MiSTer and Pinedra's scaler. On unsupported displays the current
+mode remains in use. Set Video > VSync follows to HDMI.
+
+MDK Video CRT uses the core's native timing. In the Video OSD for this
+shortcut, select Analog video > 15 kHz, 15 kHz lines > Interlaced,
+15 kHz refresh > 60 Hz and VSync follows > Analog video. These are stored
+separately from the HDMI shortcut. Use the core's direct analog output.
+The light CRT flicker filter is optional. Expect about 60 fields per second
+and 30 interlaced frame pairs per second. The renderer updates every field.
+
+Results on the board are in /tmp/mdk-video-hdmi.log or /tmp/mdk-video-crt.log.
+The corresponding .csv files contain Pinedra's per-frame timings and append
+each run. Files in /tmp disappear at reboot.
+
+Pinedra SDK 0.5.81, core 1.6.3, SDL2 2.30.9. Upstream source
+https://github.com/catallo/pinedra-driver
+https://github.com/catallo/pinedra-gpu
+Engine interface and math
+https://github.com/nautilusbits/mdk-sdl

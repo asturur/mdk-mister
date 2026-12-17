@@ -1,0 +1,921 @@
+diff --git a/src/engine/audio/AudioDevice.cpp b/src/engine/audio/AudioDevice.cpp
+index de871b91528a7f3a1d166de513cb19226b34dd14..ac4d5b0918bd52ac27f131d52bf94a8e8fc4c224 100644
+--- a/src/engine/audio/AudioDevice.cpp
++++ b/src/engine/audio/AudioDevice.cpp
+@@ -2,7 +2,11 @@
+ 
+ #include <algorithm>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL.h>
++#else
+ #include <SDL3/SDL.h>
++#endif
+ 
+ #include "core/FileStream.h"
+ 
+@@ -56,6 +60,19 @@ namespace Mdk::Engine::Audio
+             _spare.push_back(&voice);
+         }
+ 
++#ifdef MDK_PINEDRA
++        if (output == Output::Muted || SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
++            return;
++        // SDL2 converts the mix to the actual output rate and sample type.
++        SDL_AudioSpec desired{};
++        desired.format = AUDIO_F32SYS;
++        desired.channels = OutputChannels;
++        desired.freq = OutputRate;
++        desired.samples = 1024;
++        _stream = SDL_OpenAudioDevice(nullptr, 0, &desired, nullptr, 0);
++        if (_stream) SDL_PauseAudioDevice(_stream, 0);
++        else SDL_Log("MDK sound unavailable: %s", SDL_GetError());
++#else
+         if (output == Output::Muted || !SDL_InitSubSystem(SDL_INIT_AUDIO))
+         {
+             return;
+@@ -66,10 +83,11 @@ namespace Mdk::Engine::Audio
+         spec.channels = OutputChannels;
+         spec.freq = OutputRate;
+         _stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+-        if (_stream != nullptr)
++        if (_stream)
+         {
+             SDL_ResumeAudioStreamDevice(_stream);
+         }
++#endif
+     }
+ 
+     int AudioDevice::Play(std::shared_ptr<Sound> sound, float gain, float pitch, float pan, Bus bus)
+@@ -165,10 +183,15 @@ namespace Mdk::Engine::Audio
+     {
+         constexpr int bytesPerFrame = OutputChannels * static_cast<int>(sizeof(float));
+         _owed += OutputRate * static_cast<double>(delta);
+-        auto frames = _stream == nullptr
++        auto frames = !_stream
+             ? ToInt(_owed)
+-            : ToInt(OutputRate * QueueSeconds) - SDL_GetAudioStreamQueued(_stream) / bytesPerFrame;
+-        _owed -= _stream == nullptr ? frames : _owed;
++            : ToInt(OutputRate * QueueSeconds) -
++#ifdef MDK_PINEDRA
++              static_cast<int>(SDL_GetQueuedAudioSize(_stream)) / bytesPerFrame;
++#else
++              SDL_GetAudioStreamQueued(_stream) / bytesPerFrame;
++#endif
++        _owed -= !_stream ? frames : _owed;
+         if (frames <= 0)
+         {
+             return;
+@@ -213,12 +236,16 @@ namespace Mdk::Engine::Audio
+             _recording->write(reinterpret_cast<const char*>(mix.data()), static_cast<std::streamsize>(mix.size_bytes()));
+         }
+ 
+-        if (_stream == nullptr)
++        if (!_stream)
+         {
+             return;
+         }
+ 
++#ifdef MDK_PINEDRA
++        SDL_QueueAudio(_stream, mix.data(), static_cast<int>(mix.size_bytes()));
++#else
+         SDL_PutAudioStreamData(_stream, mix.data(), static_cast<int>(mix.size_bytes()));
++#endif
+     }
+ 
+     // The music bus, filtered (one-pole low-pass), into the mix; then the volumes.
+@@ -269,24 +296,37 @@ namespace Mdk::Engine::Audio
+     {
+         auto& sound = *voice.Sound;
+         auto step = voice.Pitch * static_cast<float>(sound.SampleRate()) / OutputRate;
++        const int length = sound.Frames();
++        if (length <= 0) return false;
++#ifdef MDK_PINEDRA
++        // The game's distant loops can occupy all 64 voices. Advance inaudible
++        // sounds below one 16-bit sample, preserving pitch and loop position.
++        if (std::abs(voice.Gain) < 1.f / 32768.f) {
++            voice.Position += double(step) * frames;
++            if (voice.Position < length) return true;
++            if (sound.Looping() == Looping::Once) return false;
++            voice.Position = std::fmod(voice.Position, length);
++            return true;
++        }
++#endif
+         auto far = MathF::Pow(10.f, -PanRangeDb * Math::Abs(voice.Pan) / 20.f);
+         auto left = voice.Gain * (voice.Pan > 0.f ? far : 1.f);
+         auto right = voice.Gain * (voice.Pan < 0.f ? far : 1.f);
+         for (int f = 0; f < frames; f++)
+         {
+-            if (voice.Position >= sound.Frames())
++            if (voice.Position >= length)
+             {
+                 if (sound.Looping() == Looping::Once)
+                 {
+                     return false;
+                 }
+ 
+-                voice.Position -= sound.Frames();
++                voice.Position -= length;
+             }
+ 
+             auto i = ToInt(voice.Position);
+             auto t = static_cast<float>(voice.Position - i);
+-            auto next = i + 1 < sound.Frames() ? i + 1 : (sound.Looping() == Looping::Forever ? 0 : i);
++            auto next = i + 1 < length ? i + 1 : (sound.Looping() == Looping::Forever ? 0 : i);
+             auto [l, r] = Sample(sound, i);
+             auto [nl, nr] = Sample(sound, next);
+             mix[f * 2] += (l + (nl - l) * t) * left;
+@@ -345,9 +385,13 @@ namespace Mdk::Engine::Audio
+     AudioDevice::~AudioDevice()
+     {
+         EndRecording();
+-        if (_stream != nullptr)
++        if (_stream)
+         {
++#ifdef MDK_PINEDRA
++            SDL_CloseAudioDevice(_stream);
++#else
+             SDL_DestroyAudioStream(_stream);
++#endif
+         }
+ 
+         SDL_QuitSubSystem(SDL_INIT_AUDIO);
+diff --git a/src/engine/audio/AudioDevice.h b/src/engine/audio/AudioDevice.h
+index d0aaeff064f1405957e6549e86e56403ac274ae7..53b999386283350ad08fabbaf97915e8b2dde2bf 100644
+--- a/src/engine/audio/AudioDevice.h
++++ b/src/engine/audio/AudioDevice.h
+@@ -13,7 +13,9 @@
+ #include "core/DotNet.h"
+ #include "engine/audio/Limiter.h"
+ 
++#ifndef MDK_PINEDRA
+ struct SDL_AudioStream;
++#endif
+ 
+ namespace Mdk::Engine::Audio
+ {
+@@ -111,7 +113,11 @@ namespace Mdk::Engine::Audio
+         void Record(const std::string& path);
+ 
+     private:
++#ifdef MDK_PINEDRA
++        static constexpr int OutputRate = 48000; // MiSTer MrAudio
++#else
+         static constexpr int OutputRate = 44100;
++#endif
+         static constexpr int OutputChannels = 2;
+         // Audio kept queued ahead: enough to cover a slow frame, short enough to stay in sync.
+         static constexpr float QueueSeconds = 0.06f;
+@@ -159,7 +165,11 @@ namespace Mdk::Engine::Audio
+         std::vector<Voice> _pool = std::vector<Voice>(MaxVoices);
+         std::vector<Voice*> _spare;
+ 
++#ifdef MDK_PINEDRA
++        unsigned int _stream = 0;
++#else
+         SDL_AudioStream* _stream = nullptr;
++#endif
+         std::vector<VoiceSlot> _voices;
+         std::vector<size_t> _freeSlots;
+         int _voiceCount = 0;
+diff --git a/src/engine/platform/Curl.cpp b/src/engine/platform/Curl.cpp
+index a25253776233e426812e6241b7288461fa98bc05..2ad563836d5d5302e14e0537bf844a1991ed8cf0 100644
+--- a/src/engine/platform/Curl.cpp
++++ b/src/engine/platform/Curl.cpp
+@@ -6,7 +6,13 @@
+ #include <format>
+ #include <span>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL_loadso.h>
++using SDL_SharedObject = void;
++using SDL_FunctionPointer = void*;
++#else
+ #include <SDL3/SDL_loadso.h>
++#endif
+ 
+ #include "core/DotNet.h"
+ #include "engine/platform/HttpDownload.h"
+diff --git a/src/engine/platform/Display.cpp b/src/engine/platform/Display.cpp
+index 8b588c8c9027dfbe23e59ef14cdf3a93174e259b..9b26ae13da31285b7a552223f2d554b7f20ef7e4 100644
+--- a/src/engine/platform/Display.cpp
++++ b/src/engine/platform/Display.cpp
+@@ -3,7 +3,11 @@
+ #include <algorithm>
+ #include <format>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL.h>
++#else
+ #include <SDL3/SDL.h>
++#endif
+ 
+ #include "core/DotNet.h"
+ 
+@@ -170,7 +174,11 @@ namespace Mdk::Engine::Platform
+         TimeSpan rest = Remaining(elapsed, limit);
+         if (rest > TimeSpan::zero())
+         {
++#ifdef MDK_PINEDRA
++            SDL_Delay(static_cast<Uint32>(rest.count() * NanosecondsPerTick / 1000000));
++#else
+             SDL_DelayPrecise(static_cast<Uint64>(rest.count() * NanosecondsPerTick));
++#endif
+         }
+     }
+ }
+diff --git a/src/engine/platform/HeadTracker.h b/src/engine/platform/HeadTracker.h
+index 60e4cdb3845291c7f49ea9c273983e88f45e124c..0932cb71378b810e4550ab523c9a09fd92df12c7 100644
+--- a/src/engine/platform/HeadTracker.h
++++ b/src/engine/platform/HeadTracker.h
+@@ -2,7 +2,11 @@
+ 
+ #include <cstdint>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL.h>
++#else
+ #include <SDL3/SDL.h>
++#endif
+ 
+ #include "engine/platform/HeadLook.h"
+ #include "engine/platform/Input.h"
+diff --git a/src/engine/platform/Input.cpp b/src/engine/platform/Input.cpp
+index 861bc9ac44c6a8eda70d02e31be6c2d0891de7f6..72dad1861303b3575f4a2da13bf596b2edab6461 100644
+--- a/src/engine/platform/Input.cpp
++++ b/src/engine/platform/Input.cpp
+@@ -4,7 +4,11 @@
+ #include <format>
+ #include <vector>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL_keyboard.h>
++#else
+ #include <SDL3/SDL_keyboard.h>
++#endif
+ 
+ #include "core/DotNet.h"
+ #include "engine/platform/GamepadMap.h"
+diff --git a/src/engine/platform/Input.h b/src/engine/platform/Input.h
+index 7e463dd9c96a5bcfc7a6073428becc922789de21..8a6d9731ead563ed9538ee67c5028bb8c8681b52 100644
+--- a/src/engine/platform/Input.h
++++ b/src/engine/platform/Input.h
+@@ -5,7 +5,11 @@
+ #include <string>
+ #include <unordered_set>
+ 
++#ifdef MDK_PINEDRA
++#include <SDL2/SDL_scancode.h>
++#else
+ #include <SDL3/SDL_scancode.h>
++#endif
+ 
+ #include "core/Dictionary.h"
+ #include "core/Numerics.h"
+diff --git a/src/engine/platform/Window.h b/src/engine/platform/Window.h
+index ef0b50c3fb064402098753c37d00a2434c803740..f8d718731c2d2fe0b85c8b70b017af12d4178415 100644
+--- a/src/engine/platform/Window.h
++++ b/src/engine/platform/Window.h
+@@ -169,10 +169,15 @@ namespace Mdk::Engine::Platform
+         // The text input asked for (SetTyping).
+         Typing _typing = Typing::Off;
+ 
++#ifdef MDK_PINEDRA
++        struct PinedraWindow;
++        std::unique_ptr<PinedraWindow> _platform;
++#else
+         // The gamepads (none in a hidden window: tests aren't steered by a pad left plugged in).
+         std::unique_ptr<Gamepads> _gamepads;
+         // A pointer (C# held it by value) so this header needn't include HeadTracker.h.
+         std::unique_ptr<HeadTracker> _head;
++#endif
+ 
+         // The setup last applied (none yet).
+         std::optional<DisplaySetup> _setup;
+diff --git a/src/engine/render/Renderer.Stereo.cpp b/src/engine/render/Renderer.Stereo.cpp
+index 847caaebdddea1e2d291c6c9be034d040adc9ff1..9bf101fac5e7cbc627cadf20601de2307ec5e697 100644
+--- a/src/engine/render/Renderer.Stereo.cpp
++++ b/src/engine/render/Renderer.Stereo.cpp
+@@ -4,67 +4,6 @@
+ 
+ namespace Mdk::Engine::Render
+ {
+-    bool StereoModes::TryParse(const std::string& name, Stereo& stereo)
+-    {
+-        const auto key = Str::Replace(Str::Replace(Str::ToLower(Str::Trim(name)), "_", ""), " ", "");
+-        if (key == "off")
+-        {
+-            stereo = Stereo::Off;
+-            return true;
+-        }
+-
+-        if (key == "sbs" || key == "sidebyside")
+-        {
+-            stereo = Stereo::Sbs;
+-            return true;
+-        }
+-
+-        if (key == "sbsfull" || key == "sidebysidefull")
+-        {
+-            stereo = Stereo::SbsFull;
+-            return true;
+-        }
+-
+-        if (key == "cross" || key == "crossview")
+-        {
+-            stereo = Stereo::CrossView;
+-            return true;
+-        }
+-
+-        if (key == "int" || key == "interlaced")
+-        {
+-            stereo = Stereo::Interlaced;
+-            return true;
+-        }
+-
+-        if (key == "intr" || key == "interlacedreversed" || key == "interlacedreverse")
+-        {
+-            stereo = Stereo::InterlacedReversed;
+-            return true;
+-        }
+-
+-        if (key == "tab" || key == "topandbottom" || key == "overunder")
+-        {
+-            stereo = Stereo::Tab;
+-            return true;
+-        }
+-
+-        if (key == "tabr" || key == "tabreversed" || key == "topandbottomreversed" || key == "topandbottomreverse" || key == "overunderreversed")
+-        {
+-            stereo = Stereo::TabReversed;
+-            return true;
+-        }
+-
+-        if (key == "vr" || key == "vrviewer" || key == "vrviewerphone")
+-        {
+-            stereo = Stereo::Vr;
+-            return true;
+-        }
+-
+-        stereo = Stereo::Off;
+-        return false;
+-    }
+-
+     void Renderer::EnsureEyes()
+     {
+         if ((StereoMode != Stereo::Off) == (_eyes[0] != nullptr))
+diff --git a/src/engine/render/Renderer.cpp b/src/engine/render/Renderer.cpp
+index 4ac20b88e69e32be88f8feffc705497536b43abe..732c5f119374dc2d0a4a5f9bd888c74ea70bf189 100644
+--- a/src/engine/render/Renderer.cpp
++++ b/src/engine/render/Renderer.cpp
+@@ -43,49 +43,6 @@ namespace Mdk::Engine::Render
+         }
+     }
+ 
+-    Matrix4x4 ViewCamera::SkyDirections() const
+-    {
+-        const auto forward = Vector3::Normalize(Forward);
+-        const auto right = Vector3::Normalize(Vector3::Cross(forward, Up));
+-        const auto up = Vector3::Cross(right, forward);
+-        const auto across = right / Projection.M11;
+-        const auto upwards = up / Projection.M22;
+-        const auto centre = forward + right * (Projection.M31 / Projection.M11) + up * (Projection.M32 / Projection.M22);
+-        return Matrix4x4(
+-            across.X, across.Y, across.Z, 0.0f,
+-            upwards.X, upwards.Y, upwards.Z, 0.0f,
+-            centre.X, centre.Y, centre.Z, 0.0f,
+-            0.0f, 0.0f, 0.0f, 1.0f);
+-    }
+-
+-    View View::Eye(float side, float separation, float convergence) const
+-    {
+-        if (!Camera.has_value() || side == 0.0f)
+-        {
+-            return *this;
+-        }
+-
+-        const auto& camera = *Camera;
+-        const auto right = Vector3::Normalize(Vector3::Cross(camera.Forward, camera.Up));
+-        const auto position = Position + right * (side * separation * 0.5f);
+-        const auto view = Matrix4x4::CreateLookAt(position, position + camera.Forward, camera.Up);
+-        auto projection = camera.Projection;
+-        if (convergence > 0.0f)
+-        {
+-            // Shifts the frustum sideways so the eyes' rays meet at the convergence distance
+-            // (the same off-centre projection the scope uses).
+-            const auto shift = -side * separation * camera.Near / (2.0f * convergence);
+-            projection.M31 += shift * projection.M11 / camera.Near;
+-        }
+-
+-        // The sky's rays follow the eye's frustum too: its panorama stays at infinity (the eyes'
+-        // directions at a pixel differ as a camera axis' would, not as a finite surface's).
+-        const auto rotation = Matrix4x4::CreateLookAt(Vector3::Zero(), camera.Forward, camera.Up);
+-        Matrix4x4 clipToDirection;
+-        Matrix4x4::Invert(rotation * projection, clipToDirection);
+-        return View{view * projection, clipToDirection, position, camera};
+-    }
+-
+     size_t Renderer::PipelineKeyHash::operator()(const PipelineKey& key) const
+     {
+         auto seed = std::hash<std::string>{}(key.Program);
+diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
+index 22f32e8488f10f17970c758719ad6618c62fbcf5..cd3b5290e10a434f29030b96c771dd4cabfad0a0 100644
+--- a/src/engine/render/Renderer.h
++++ b/src/engine/render/Renderer.h
+@@ -9,7 +9,9 @@
+ #include "engine/render/GpuBackend.h"
+ #include "engine/render/PointLights.h"
+ 
++#ifndef MDK_PINEDRA
+ #include <SDL3/SDL_gpu.h>
++#endif
+ 
+ #include <array>
+ #include <functional>
+@@ -337,6 +339,10 @@ namespace Mdk::Engine::Render
+         };
+ 
+         explicit Renderer(Platform::Window& window, GpuBackend backend = GpuBackend::Auto);
++#ifdef MDK_PINEDRA
++        // The platform owns the GL context. Also used by emulated-device tests.
++        explicit Renderer(void (*swap)());
++#endif
+         // C#'s Dispose.
+         ~Renderer();
+         Renderer(const Renderer&) = delete;
+@@ -388,6 +394,10 @@ namespace Mdk::Engine::Render
+ 
+         // An 8-bit index texture; frames of animated ones stacked vertically.
+         int CreateIndexTexture(int width, int height, std::span<const byte> indices);
++#ifdef MDK_PINEDRA
++        // Single-frame images with bounded UVs, streamed as BGRA rows.
++        int CreateStreamTexture(int width, int height, std::span<const byte> indices, bool paletteAlpha = false);
++#endif
+ 
+         // New pixels for a texture of the same size (a video's frame, a fading palette).
+         void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
+@@ -540,6 +550,30 @@ namespace Mdk::Engine::Render
+         long long ColourBytes() const;
+ 
+     private:
++#ifdef MDK_PINEDRA
++        std::function<void(const std::optional<std::string>&)> _present;
++        struct PinedraState;
++        std::unique_ptr<PinedraState> _state;
++        std::vector<std::vector<Vertex>> _buffers;
++        struct Image
++        {
++            int width, height, channels;
++            std::vector<byte> pixels;
++            bool stream = false, paletteAlpha = false;
++        };
++        std::vector<Image> _textures;
++        GpuBackend _requested = GpuBackend::Auto;
++        GpuInfo _gpu{GpuBackend::Auto, "Pinedra", "GL 1.x"};
++        std::string _swapchainFormat = "RGBA8", _depthFormatName = "D24";
++        uint _targetWidth = 640, _targetHeight = 480, _samples = 1;
++        Render::VSync _vsync = Render::VSync::On;
++        RenderStats _stats;
++        EffectQuality _quality = EffectQuality::Mobile;
++        PointLights _lights;
++        struct Inset;
++        Inset* _open = nullptr;
++        void AddQuad(RectangleF target, Vector2 uv0, Vector2 uv1, const Material& material);
++#else
+         // ---- Renderer.cs ----
+ 
+         static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+@@ -1251,5 +1285,6 @@ namespace Mdk::Engine::Render
+         SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
+ 
+         void DisposeColours();
++#endif
+     };
+ }
+diff --git a/src/engine/render/StereoModes.cpp b/src/engine/render/StereoModes.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac9f8264d3230230650791051c751f59c23821a7
+--- /dev/null
++++ b/src/engine/render/StereoModes.cpp
+@@ -0,0 +1,66 @@
++#include "engine/render/Renderer.h"
++#include "core/DotNet.h"
++
++namespace Mdk::Engine::Render
++{
++    bool StereoModes::TryParse(const std::string& name, Stereo& stereo)
++    {
++        const auto key = Str::Replace(Str::Replace(Str::ToLower(Str::Trim(name)), "_", ""), " ", "");
++        if (key == "off")
++        {
++            stereo = Stereo::Off;
++            return true;
++        }
++
++        if (key == "sbs" || key == "sidebyside")
++        {
++            stereo = Stereo::Sbs;
++            return true;
++        }
++
++        if (key == "sbsfull" || key == "sidebysidefull")
++        {
++            stereo = Stereo::SbsFull;
++            return true;
++        }
++
++        if (key == "cross" || key == "crossview")
++        {
++            stereo = Stereo::CrossView;
++            return true;
++        }
++
++        if (key == "int" || key == "interlaced")
++        {
++            stereo = Stereo::Interlaced;
++            return true;
++        }
++
++        if (key == "intr" || key == "interlacedreversed" || key == "interlacedreverse")
++        {
++            stereo = Stereo::InterlacedReversed;
++            return true;
++        }
++
++        if (key == "tab" || key == "topandbottom" || key == "overunder")
++        {
++            stereo = Stereo::Tab;
++            return true;
++        }
++
++        if (key == "tabr" || key == "tabreversed" || key == "topandbottomreversed" || key == "topandbottomreverse" || key == "overunderreversed")
++        {
++            stereo = Stereo::TabReversed;
++            return true;
++        }
++
++        if (key == "vr" || key == "vrviewer" || key == "vrviewerphone")
++        {
++            stereo = Stereo::Vr;
++            return true;
++        }
++
++        stereo = Stereo::Off;
++        return false;
++    }
++}
+diff --git a/src/engine/render/View.cpp b/src/engine/render/View.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7faf90e05ab4f84f964595a3222c9a2f2139e4f
+--- /dev/null
++++ b/src/engine/render/View.cpp
+@@ -0,0 +1,48 @@
++#include "engine/render/Renderer.h"
++#include "core/DotNet.h"
++
++namespace Mdk::Engine::Render
++{
++    Matrix4x4 ViewCamera::SkyDirections() const
++    {
++        const auto forward = Vector3::Normalize(Forward);
++        const auto right = Vector3::Normalize(Vector3::Cross(forward, Up));
++        const auto up = Vector3::Cross(right, forward);
++        const auto across = right / Projection.M11;
++        const auto upwards = up / Projection.M22;
++        const auto centre = forward + right * (Projection.M31 / Projection.M11) + up * (Projection.M32 / Projection.M22);
++        return Matrix4x4(
++            across.X, across.Y, across.Z, 0.0f,
++            upwards.X, upwards.Y, upwards.Z, 0.0f,
++            centre.X, centre.Y, centre.Z, 0.0f,
++            0.0f, 0.0f, 0.0f, 1.0f);
++    }
++
++    View View::Eye(float side, float separation, float convergence) const
++    {
++        if (!Camera.has_value() || side == 0.0f)
++        {
++            return *this;
++        }
++
++        const auto& camera = *Camera;
++        const auto right = Vector3::Normalize(Vector3::Cross(camera.Forward, camera.Up));
++        const auto position = Position + right * (side * separation * 0.5f);
++        const auto view = Matrix4x4::CreateLookAt(position, position + camera.Forward, camera.Up);
++        auto projection = camera.Projection;
++        if (convergence > 0.0f)
++        {
++            // Shifts the frustum sideways so the eyes' rays meet at the convergence distance
++            // (the same off-centre projection the scope uses).
++            const auto shift = -side * separation * camera.Near / (2.0f * convergence);
++            projection.M31 += shift * projection.M11 / camera.Near;
++        }
++
++        // The sky's rays follow the eye's frustum too: its panorama stays at infinity (the eyes'
++        // directions at a pixel differ as a camera axis' would, not as a finite surface's).
++        const auto rotation = Matrix4x4::CreateLookAt(Vector3::Zero(), camera.Forward, camera.Up);
++        Matrix4x4 clipToDirection;
++        Matrix4x4::Invert(rotation * projection, clipToDirection);
++        return View{view * projection, clipToDirection, position, camera};
++    }
++}
+diff --git a/src/game/Viewer.cpp b/src/game/Viewer.cpp
+index 64e0bff3e003746c5f46f470f584bd10a698f63b..9a9a9fd4b1a61e87639303a74f842647e57de041 100644
+--- a/src/game/Viewer.cpp
++++ b/src/game/Viewer.cpp
+@@ -797,7 +797,21 @@ namespace Mdk::Game
+         auto render = _ui.Dev->Profiler.Measure(Section::Scene);
+         // The camera's arena covers the other drawn one (ArenaBand); Kurt and his board are in front.
+         auto cameraArena = _scripts->CameraArena(camera.Position);
+-        _view->Draw(_scripts->DrawnArenas(), *_scripts->AnimatedTextures, cameraArena);
++        std::span<const std::string> visible = _scripts->DrawnArenas();
++#ifdef MDK_PINEDRA
++        // Before the first simulation tick an empty list would draw every reachable
++        // arena over the entrance. Leave the all-arena fallback for free flight.
++        if (visible.empty() && !_flying)
++        {
++            if (cameraArena.empty())
++            {
++                const auto& dti = *_level->Dti;
++                cameraArena = _space->ArenaAt(_kurt->Feet).value_or(dti.Arenas[dti.StartArena].Name);
++            }
++            visible = { &cameraArena, 1 };
++        }
++#endif
++        _view->Draw(visible, *_scripts->AnimatedTextures, cameraArena);
+         _view->DrawEnd(_scripts->EndLevel.get(), cameraArena);
+         DrawObjects(_renderer, *_objects, *_scripts, *_level, _looks, *_blend, cameraArena);
+         DrawBoard(camera.Position, eye.Forward);
+diff --git a/src/game/dev_tools/TechInfo.cpp b/src/game/dev_tools/TechInfo.cpp
+index c43e1316fbf43767887b9918da8a626df14e84a5..cdf5fb8e317edc416e58dea9ee1fad94ad647713 100644
+--- a/src/game/dev_tools/TechInfo.cpp
++++ b/src/game/dev_tools/TechInfo.cpp
+@@ -62,7 +62,11 @@ namespace Mdk::Game::DevTools
+     {
+         auto device = !gpu.Device.empty() ? gpu.Device : "unknown";
+         auto driver = !gpu.DriverVersion.empty() ? std::format(", driver {}", gpu.DriverVersion) : "";
++#ifdef MDK_PINEDRA
++        return std::format("GPU: {} (fixed-function OpenGL){}", device, driver);
++#else
+         return std::format("GPU: {} ({} via SDL_GPU){}", device, Engine::Render::GpuBackends::Name(gpu.Backend), driver);
++#endif
+     }
+ 
+     std::string TechInfo::Display(const ScreenInfo& screen)
+diff --git a/src/game/fall/FallView.cpp b/src/game/fall/FallView.cpp
+index 8beb3f6454780b8545547f7865329cb73b86d555..1f95599f00a7da5812dc1a40e06481d5404e6ff1 100644
+--- a/src/game/fall/FallView.cpp
++++ b/src/game/fall/FallView.cpp
+@@ -17,6 +17,10 @@ namespace Mdk::Game::Fall
+     namespace
+     {
+         constexpr int ByteMax = 255;
++#ifdef MDK_PINEDRA
++        const int TrackWidth = 2 * FallGround::TrackWidth(FallGround::Size);
++        const int TrackLeft = (FallGround::Size - TrackWidth) / 2;
++#endif
+     }
+ 
+     // Kurt lies face down (+0x4c yaw 90°, +0x13c pitch −90°).
+@@ -85,7 +89,15 @@ namespace Mdk::Game::Fall
+         Hud = std::make_shared<FallHud>(renderer, *bni, _palette, fti, palette, mods);
+ 
+         _ground = std::make_unique<FallGround>(*mti->Textures.At(std::format("LEVEL{}", n)), mti->Textures.At(std::format("POD{}", n)));
++#ifdef MDK_PINEDRA
++        _groundTexture = renderer.CreateStreamTexture(FallGround::Size, FallGround::Size, _ground->Indices);
++        // Upload the static terrain while loading, before the intro starts.
++        renderer.Prepare(Plain(_groundTexture, _palette));
++        CopyTrack();
++        _trackTexture = renderer.CreateStreamTexture(TrackWidth, FallGround::Size, _track);
++#else
+         _groundTexture = renderer.CreateIndexTexture(FallGround::Size, FallGround::Size, _ground->Indices);
++#endif
+         for (auto i = 1; i <= FallSim::CrawlerFrames; i++)
+         {
+             if (const auto* frame = mti->Textures.Find(std::format("L{}_C{:04}", n, i)))
+@@ -124,6 +136,11 @@ namespace Mdk::Game::Fall
+     // pixel's offset is b, so each level draws with its own alpha.
+     int FallView::HazeTexture(std::span<const byte> haze)
+     {
++#ifdef MDK_PINEDRA
++        // The masks never overlap. Keep the original offset per texel and
++        // select its alpha through the palette in a single blended pass.
++        return _renderer.CreateStreamTexture(Formats::Fall3d::HazeWidth, Formats::Fall3d::HazeRows, haze, true);
++#else
+         auto size = Formats::Fall3d::HazeWidth * Formats::Fall3d::HazeRows;
+         std::vector<byte> masks(size * HazeLevels);
+         for (auto i = 0; i < size; i++)
+@@ -136,6 +153,7 @@ namespace Mdk::Game::Fall
+         }
+ 
+         return _renderer.CreateIndexTexture(Formats::Fall3d::HazeWidth, Formats::Fall3d::HazeRows * HazeLevels, masks);
++#endif
+     }
+ 
+     // Queues the frame's 3D scene and returns its camera.
+@@ -192,7 +210,13 @@ namespace Mdk::Game::Fall
+     void FallView::DrawEffects(const FallSim& sim)
+     {
+         auto canvas = RectangleF(0.f, 0.f, _renderer.CanvasWidth(), Engine::Render::Renderer::CanvasHeight);
++#ifdef MDK_PINEDRA
++        // Blend towards white once over the scene instead of re-uploading
++        // every paletted texture on each step of a scripted flash.
++        if (sim.Whiten < 1.f)
++#else
+         if (sim.InIntro() && sim.Whiten < 1.f)
++#endif
+         {
+             _renderer.FillRect(canvas, Vector4(1.f, 1.f, 1.f, 1.f - sim.Whiten));
+         }
+@@ -207,7 +231,11 @@ namespace Mdk::Game::Fall
+     // the first second only.
+     void FallView::SetEffects(const FallSim& sim)
+     {
++#ifdef MDK_PINEDRA
++        constexpr float brightness = 1.f;
++#else
+         auto brightness = sim.InIntro() ? 1.f : sim.Whiten;
++#endif
+         auto zero = sim.Time < 1.f ? FallPalette::Zero::Whitened : FallPalette::Zero::Kept;
+         if (_effects->Set(brightness, sim.Red, zero))
+         {
+@@ -228,21 +256,54 @@ namespace Mdk::Game::Fall
+         Sprite(camera, width, _earth, earth, Vector2(grow(EarthScaleX()), grow(EarthScaleY())), BackDepth - 2.f * LayerStep, _spacePalette);
+     }
+ 
++#ifdef MDK_PINEDRA
++    // Only the centre 64 columns change as the minecrawler moves. The SDK
++    // transfers the full backing image even for a partial texture update.
++    void FallView::CopyTrack()
++    {
++        _track.resize(TrackWidth * FallGround::Size);
++        for (int y = 0; y < FallGround::Size; ++y)
++            std::copy_n(_ground->Indices.data() + y * FallGround::Size + TrackLeft,
++                        TrackWidth, _track.data() + y * TrackWidth);
++    }
++#endif
++
+     // The ground with the track, the haze over it, the minecrawler over both (fall.gd).
+     void FallView::QueueGround(const FallSim& sim, Vector3 camera, float width, RectangleF area)
+     {
+         auto centreRow = FallGround::CentreRow(sim.Time);
+         if (_ground->UpdateTrack(centreRow))
+         {
++#ifdef MDK_PINEDRA
++            CopyTrack();
++            _renderer.UpdateTexture(_trackTexture, TrackWidth, FallGround::Size, _track);
++#else
+             _renderer.UpdateTexture(_groundTexture, FallGround::Size, FallGround::Size, _ground->Indices);
++#endif
+         }
+ 
+         auto [screen, texels] = FallGround::Visible(camera, centreRow, area);
+         if (screen.Width > 0.f)
+         {
+             constexpr auto size = static_cast<float>(FallGround::Size);
++#ifdef MDK_PINEDRA
++            // Use identical screen coordinates on both sides of each seam.
++            auto strip = [&](float left, float right, int texture, float origin, float span) {
++                left = std::max(left, texels.Left());
++                right = std::min(right, texels.Right());
++                if (right <= left) return;
++                auto x = [&](float u) { return screen.X + (u - texels.X) * screen.Width / texels.Width; };
++                auto dst = RectangleF::FromLTRB(x(left), screen.Top(), x(right), screen.Bottom());
++                auto uv = RectangleF((left-origin)/span, texels.Y/size, (right-left)/span, texels.Height/size);
++                Quad(camera, width, dst, BackDepth, Plain(texture, _palette), uv);
++            };
++            strip(0, TrackLeft, _groundTexture, 0, size);
++            strip(TrackLeft, TrackLeft + TrackWidth, _trackTexture, TrackLeft, TrackWidth);
++            strip(TrackLeft + TrackWidth, size, _groundTexture, 0, size);
++#else
+             auto uv = RectangleF(texels.X / size, texels.Y / size, texels.Width / size, texels.Height / size);
+             Quad(camera, width, screen, BackDepth, Plain(_groundTexture, _palette), uv);
++#endif
+         }
+ 
+         if (!_crawler.empty())
+@@ -253,6 +314,24 @@ namespace Mdk::Game::Fall
+ 
+         // Each blend offset b uses table (wind level + b): white by its alpha.
+         auto level = sim.Wind >> FallSim::WindShift;
++#ifdef MDK_PINEDRA
++        std::array<byte, Palette::Size * 4> white{};
++        bool visible = false;
++        for (auto b = 1; b <= HazeLevels; b++)
++        {
++            auto alpha = HazeBlend[Math::Clamp(level + b, 1, static_cast<int>(HazeBlend.size())) - 1] / BlendUnit;
++            if (alpha <= 0.f) continue;
++            visible = true;
++            white[4*b] = white[4*b+1] = white[4*b+2] = ByteMax;
++            white[4*b+3] = static_cast<byte>(alpha * ByteMax + 0.5f);
++        }
++        if (visible)
++        {
++            _renderer.UpdateTexture(_whitePalette, Palette::Size, 1, white);
++            auto material = Material(_haze[sim.HazeFrame], _whitePalette, Vector4::One(), 1, Pass::Blended);
++            Quad(camera, width, area, BackDepth - LayerStep, material);
++        }
++#else
+         for (auto b = 1; b <= HazeLevels; b++)
+         {
+             auto alpha = HazeBlend[Math::Clamp(level + b, 1, static_cast<int>(HazeBlend.size())) - 1] / BlendUnit;
+@@ -264,6 +343,7 @@ namespace Mdk::Game::Fall
+             auto material = Material(_haze[sim.HazeFrame], _whitePalette, Vector4(1.f, 1.f, 1.f, alpha), HazeLevels, Pass::Blended);
+             Quad(camera, width, area, BackDepth - LayerStep, material, std::nullopt, b - 1);
+         }
++#endif
+     }
+ 
+     // An image centred on centre (view pixels), scaled.
+diff --git a/src/game/fall/FallView.h b/src/game/fall/FallView.h
+index 4c5ec9bded163c77ee322c1e79d157ff2836b0d5..35a29027bef2fafedcd64b2a523e1a1e2cb04193 100644
+--- a/src/game/fall/FallView.h
++++ b/src/game/fall/FallView.h
+@@ -151,6 +151,11 @@ namespace Mdk::Game::Fall
+         int _whitePalette = 0;
+         std::unique_ptr<FallGround> _ground;
+         int _groundTexture = 0;
++#ifdef MDK_PINEDRA
++        int _trackTexture = 0;
++        std::vector<byte> _track;
++        void CopyTrack();
++#endif
+         std::vector<Image> _crawler;
+         Image _space;
+         Image _moon;
+diff --git a/src/game/hud/FontView.cpp b/src/game/hud/FontView.cpp
+index 415f47432b3a5a96b7ede59b0154c9f0b0d4e7ad..295bbad7e214bd1f47e3cf062ac15b2b73414454 100644
+--- a/src/game/hud/FontView.cpp
++++ b/src/game/hud/FontView.cpp
+@@ -57,6 +57,13 @@ namespace Mdk::Game::Hud
+ 
+         auto width = std::max(1, sum);
+         auto height = maxAscent + maxDescent + 1;
++#ifdef MDK_PINEDRA
++        // Some retail fonts span over 3400 pixels. Pack whole glyphs into
++        // rows so the atlas fits the GPU without splitting a glyph or rescaling.
++        int lineHeight = height;
++        width = std::min(width, 1024);
++        int rowStart = 0;
++#endif
+         std::vector<byte> indices(static_cast<size_t>(width) * height);
+         auto at = 0;
+         for (size_t c = 0; c < glyphs.size(); c++)
+@@ -68,6 +75,16 @@ namespace Mdk::Game::Hud
+ 
+             const auto& glyph = *glyphs[c];
+             auto top = maxAscent - glyph.Ascent;
++#ifdef MDK_PINEDRA
++            if (glyph.Width > width) throw ArgumentException("Font glyph exceeds atlas width");
++            if (at + glyph.Width > width) {
++                at = 0;
++                rowStart = height;
++                height += lineHeight;
++                indices.resize(static_cast<size_t>(width) * height);
++            }
++            top += rowStart;
++#endif
+             for (auto row = 0; row < glyph.Ascent + glyph.Descent + 1; row++)
+             {
+                 std::copy_n(glyph.Indices.begin() + row * glyph.Width, glyph.Width, indices.begin() + (top + row) * width + at);
+@@ -76,6 +93,9 @@ namespace Mdk::Game::Hud
+             if (!x.empty())
+             {
+                 x[c] = at;
++#ifdef MDK_PINEDRA
++                x[c] += rowStart * width;
++#endif
+             }
+ 
+             at += glyph.Width + 1;
+@@ -106,8 +126,9 @@ namespace Mdk::Game::Hud
+ 
+             const auto& glyph = *_font->Glyphs[c];
+             auto height = glyph.Ascent + glyph.Descent + 1;
+-            auto source = RectangleF(static_cast<float>(_x[c]), static_cast<float>(_maxAscent - glyph.Ascent), static_cast<float>(glyph.Width),
+-                static_cast<float>(height));
++            const int stride = static_cast<int>(_size.X);
++            auto source = RectangleF(static_cast<float>(_x[c] % stride), static_cast<float>(_x[c] / stride + _maxAscent - glyph.Ascent),
++                static_cast<float>(glyph.Width), static_cast<float>(height));
+             auto target = RectangleF(x, y - glyph.Ascent * scale, glyph.Width * scale, height * scale);
+             _renderer.DrawImage(_texture, _palette, _size, source, target, Vector4(1.f, 1.f, 1.f, alpha));
+             x += glyph.Width * scale;
+diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
+index 9f1838b5962208df679adc573d15a912a21b2141..a928c71445e56268553f4e15827bad17db295ca6 100644
+--- a/src/game/menu/MenuItems.cpp
++++ b/src/game/menu/MenuItems.cpp
+@@ -602,9 +602,14 @@ namespace Mdk::Game::Menu
+         ClearPage();
+         _back = back;
+         std::vector<std::pair<std::string, Show>> pages{
++#ifndef MDK_PINEDRA
+             {"Display", &MenuItems::ShowDisplay}, {"Graphics", &MenuItems::ShowGraphics}, {"3D Stereo", &MenuItems::ShowStereo},
++#endif
+             {"Audio", &MenuItems::ShowAudio}, {"Keyboard & mouse", &MenuItems::ShowControls},
+-            {"Gamepad", &MenuItems::ShowGamepad}, {"Game", &MenuItems::ShowGame}, {"Mods", &MenuItems::ShowMods},
++            {"Gamepad", &MenuItems::ShowGamepad}, {"Game", &MenuItems::ShowGame},
++#ifndef MDK_PINEDRA
++            {"Mods", &MenuItems::ShowMods},
++#endif
+         };
+         if (HasTouchPage())
+         {

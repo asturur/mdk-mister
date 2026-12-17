@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Screen test-visual.sh sequences for flicker candidates. Requires Pillow and NumPy."""
+import csv
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+
+def check(scene):
+    images = []
+    for i in range(10):
+        path = scene / f"frame{i:03}.bmp"
+        with Image.open(path) as im:
+            if im.size != (640, 480):
+                raise ValueError(f"{path} has size {im.size}")
+            images.append(np.asarray(im.convert("RGB"), dtype=np.int16))
+    frames = np.stack(images)
+    if np.any(frames.max(axis=(1, 2, 3)) == frames.min(axis=(1, 2, 3))):
+        raise ValueError(f"{scene} has a blank frame")
+
+    # A bright or dark single-frame excursion that then returns to the
+    # previous colour. Motion and scripted effects can also produce these.
+    before, mid, after = frames[:-2], frames[1:-1], frames[2:]
+    spike = np.any((np.abs(before - after) <= 8) &
+                   (np.abs(mid - before) >= 48) & (np.abs(mid - after) >= 48), axis=3)
+    tiles = spike.reshape(8, 30, 16, 40, 16).sum(axis=(2, 4))
+    i, y, x = np.unravel_index(tiles.argmax(), tiles.shape)
+    change = np.abs(np.diff(frames.mean(axis=(1, 2, 3))))
+    with (scene / "frame.csv").open() as f:
+        # Last ten swaps include blocking capture. Ignore those and startup.
+        times = [float(row["ms"]) for row in csv.DictReader(f)][-70:-10]
+    timing = "     n/a     n/a  --"
+    if len(times) == 60:
+        timing = f"{np.median(times):5.2f} ms  {1000 / np.mean(times):6.2f}  {sum(t > 25 for t in times):2}"
+    print(f"{scene.name:7} {timing}  {change.max():5.2f}  "
+          f"{100 * spike.mean(axis=(1, 2)).max():6.2f}%  "
+          f"{tiles.max():3}/256  frame{i+1:03} x={16*x:3} y={16*y:3}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("Usage: check-visual.py build/board/visual.XXXXXX [...]")
+    for root in map(Path, sys.argv[1:]):
+        scenes = sorted(p for p in root.iterdir() if p.is_dir())
+        if not scenes:
+            sys.exit(f"No sequences in {root}")
+        print(root.name, "  60 intervals before capture, then 10 captured frames")
+        print("scene     median  swaps/s  >25  ΔRGB   spikes   peak tile and location")
+        for scene in scenes:
+            check(scene)

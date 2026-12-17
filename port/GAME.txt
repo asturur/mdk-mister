@@ -1,0 +1,32 @@
+MDK on MiSTer · development build
+================================
+
+Extract the package to /media/fat, keeping the mdk, Scripts and _Other
+folders together. Put your own TRAVERSE, MISC, STREAM and FALL3D folders
+under /media/fat/mdk/game-data. Save games and settings go to mdk/user.
+This package contains no retail data.
+
+Once per boot run MDK_Launcher from Scripts. Then select MDK HDMI or
+MDK CRT from Other. The launcher watches for those shortcuts until the
+next reboot. This installation leaves linux/user-startup.sh unchanged.
+
+Both modes render the original graphics at 640 x 480 with VSync.
+For HDMI set VSync follows to HDMI in the Pinedra Video OSD. The mode
+requests 60 Hz. MiSTer determines the scaled output size.
+
+CRT requires a compatible display and analog connection. In the core's
+Video OSD choose Analog video > 15 kHz, 15 kHz lines > Interlaced,
+15 kHz refresh > 60 Hz, VSync follows > Analog video. Expect about
+60 fields or 30 complete interlaced pairs per second. The CRT shortcut
+has its own name for saved settings. The script alone cannot select
+these OSD options. Leave 240p disabled.
+
+Use arrows and Enter to start, Esc to pause. WASD moves, Space jumps,
+Shift runs, Ctrl fires, right mouse toggles the sniper scope. On a
+mapped controller try A to select or jump, Start to pause, left stick
+to move, right stick to aim, RT to fire and LT for sniper. F12 opens
+the MiSTer OSD. The launcher returns to the MiSTer menu on normal exit.
+
+Logs are in /tmp/mdk-hdmi.log and /tmp/mdk-crt.log. To stop the launcher
+after exiting MDK run /media/fat/mdk/launcher.sh --stop via SSH.
+The card uses Pinedra SDK 0.5.81 with the prebuilt 125 MHz core 1.6.3.

@@ -1,0 +1,14 @@
+/.tools/
+/build/
+/game-data/
+/mdk-sdl/
+/pinedra-gpu/
+.DS_Store
+__pycache__/
+.env
+.env.*
+*.exe
+*.zip
+*.rbf
+*.bmp
+*.log

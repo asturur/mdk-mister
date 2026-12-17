@@ -1,0 +1,9 @@
+depth: OK
+Distance 10: 0 incorrect pixels of 614400
+Distance 100: 0 incorrect pixels of 614400
+Distance 500: 0 incorrect pixels of 614400
+Distance 1000: 0 incorrect pixels of 614400
+Distance 2000: 0 incorrect pixels of 614400
+Distance 5000: 0 incorrect pixels of 614400
+Distance 10000: 0 incorrect pixels of 614400
+Keep: 0 incorrect pixels of 76800
