@@ -24,7 +24,7 @@ struct DrawItem {
     DepthBand band;
 };
 using Queue = std::vector<DrawItem>;
-using Key = std::tuple<int, int, int, int>; // image, palette, frames, frame
+using Key = std::tuple<int, int, int, int, bool>; // image, palette, frames, frame, overlay
 
 void checkImage(int w, int h, int channels, std::span<const byte> data)
 {
@@ -71,6 +71,7 @@ struct Renderer::PinedraState {
     std::set<Key> dirty;
     std::vector<int> capacities;
     GLuint bound = 0;
+    bool bilinear = false, mipmaps = false;
     bool hasFrame = false;
     std::optional<DepthBand> band;
 
@@ -85,12 +86,23 @@ struct Renderer::PinedraState {
         }
     }
 
+    void filter(bool world) const
+    {
+        const bool linear = world && bilinear;
+        const GLint mag = linear ? GL_LINEAR : GL_NEAREST;
+        // Pinedra builds missing mip levels on upload. Sample one level per pixel.
+        const GLint min = world && mipmaps
+            ? (linear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST) : mag;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
+    }
+
     // MDK stores four extra columns for the wrap. Drop these, repeat horizontally,
     // and add the two solid boundary rows on the non-repeating sky.
     void panoramaTexture(const std::vector<Image>& images, const Render::Panorama& p, bool mirror)
     {
         const int texture = mirror ? p.MirrorSky : p.Sky;
-        const Key key{texture,p.Palette,0,int(mirror)};
+        const Key key{texture,p.Palette,0,int(mirror),false};
         auto [it,fresh] = cache.try_emplace(key,0);
         if (fresh) glGenTextures(1,&it->second);
         bound = it->second;
@@ -109,8 +121,7 @@ struct Renderer::PinedraState {
         for (int y=0; y<src.height; ++y)
             std::copy_n(src.pixels.data()+y*src.width,w,pixels.data()+(y+pad)*w);
         for (int i=0; i<256; ++i) pal[4*i+3]=255;
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        filter(true);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,mirror ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         glColorTableEXT(GL_TEXTURE_2D,GL_RGBA,256,GL_RGBA,GL_UNSIGNED_BYTE,pal.data());
@@ -181,7 +192,8 @@ struct Renderer::PinedraState {
         const auto& image = images.at(m.Texture);
         if (image.width > 2048 || image.height % frames || image.height / frames > 2048)
             throw ArgumentException("Frame exceeds the GL texture size");
-        const auto key = Key{m.Texture, m.Palette, frames, frame};
+        const bool overlay = m.Pass == Pass::Overlay;
+        const auto key = Key{m.Texture, m.Palette, frames, frame, overlay};
         auto [it, fresh] = cache.try_emplace(key, 0);
         GLuint& id = it->second;
         if (fresh) glGenTextures(1, &id);
@@ -193,12 +205,14 @@ struct Renderer::PinedraState {
         // A separate texture per used frame keeps repeating UVs inside that frame.
         const int w = image.width, h = image.height / frames;
         auto pixels = image.pixels.data() + size_t(frame) * w * h * image.channels;
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        filter(!overlay && !image.stream);
         const bool stream = frames == 1 && image.channels == 1 &&
-                            (image.stream || (m.Pass == Pass::Overlay && w >= 320 && h >= 200));
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, stream ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, stream ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+                            (image.stream || (overlay && w >= 320 && h >= 200));
+        // Pinedra resamples repeating NPOT textures on upload, even with
+        // GL_NEAREST. Clamp canvas quads so it pads the original pixels instead.
+        const auto wrap = stream || overlay ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
         // Menu and fall animations: the driver's clamped BGRA subimage path
         // streams rows directly instead of re-tiling a padded texture every time.
         if (stream) {
@@ -233,7 +247,7 @@ Renderer::Renderer(void (*swap)()) : _state(std::make_unique<PinedraState>())
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
-    // At 640 pixels the SDK uses compact rows until a back-buffer copy
+    // The SDK uses compact rows until a back-buffer copy
     // requests a texture-compatible stride. Prime that once, before the first
     // swap. Front-buffer copies alone would read the entire image on the ARM.
     glClear(GL_COLOR_BUFFER_BIT);
@@ -249,7 +263,40 @@ Renderer::Renderer(void (*swap)()) : _state(std::make_unique<PinedraState>())
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 #endif
 }
-// This target has one fixed display profile and uploads original textures lazily.
+void Renderer::SetTextureFiltering(bool bilinear, bool mipmaps)
+{
+#ifndef MDK_CPU_BENCH
+    if (_state->bilinear == bilinear && _state->mipmaps == mipmaps) return;
+    _state->bilinear = bilinear;
+    _state->mipmaps = mipmaps;
+    // A paused level already has resident textures. Keep its images and change
+    // only the sampler parameters, leaving the independent canvas cache alone.
+    for (const auto& [key, id] : _state->cache) {
+        if (std::get<4>(key) || _textures.at(std::get<0>(key)).stream) continue;
+        glBindTexture(GL_TEXTURE_2D, id);
+        _state->bound = id;
+        _state->filter(true);
+    }
+#else
+    (void)bilinear;
+    (void)mipmaps;
+#endif
+}
+
+void Renderer::ResizeTarget(Platform::Resolution size)
+{
+#ifndef MDK_CPU_BENCH
+    if (Target() == size) return;
+    _targetWidth = size.Width;
+    _targetHeight = size.Height;
+    glViewport(0,0,size.Width,size.Height);
+    // Backdrop::Keep may only copy a frame from the same framebuffer layout.
+    _state->hasFrame = false;
+#else
+    (void)size;
+#endif
+}
+
 std::vector<GpuBackend> Renderer::Backends() { return {GpuBackend::Auto}; }
 void Renderer::SetVSync(Render::VSync) { _vsync = Render::VSync::On; }
 int Renderer::AutoPercent(uint, uint) { return FullScale; }
@@ -445,6 +492,9 @@ void Renderer::Present(const View& view, Vector4 clear, const std::optional<std:
                 const auto& m = d.material;
                 if (m.Pass != pass || !d.count) continue;
                 if (first) {
+                    // Reject low-coverage edges of filtered cutouts before they
+                    // write depth. Blended effects and UI keep partial coverage.
+                    glAlphaFunc(GL_GREATER, !blend && (_state->bilinear || _state->mipmaps) ? 0.5f : 0.f);
                     (pass == Pass::Solid ? glEnable : glDisable)(GL_CULL_FACE);
                     (depth ? glEnable : glDisable)(GL_DEPTH_TEST);
                     glDepthMask(depth && !blend ? GL_TRUE : GL_FALSE);

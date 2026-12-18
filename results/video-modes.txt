@@ -1,0 +1,21 @@
+Pinedra SDK 0.5.81, DE10-Nano, game rendering with audio and VSync
+ARM SHA-256 af0e3bbe9fb44219e9aa1910e06224c0e8e9dc142fef4daab27b37b1f5010b45
+Scene        Framebuffer   Cap    N  Swaps/s  Median ms   P95 ms   Max ms   GPU ms
+Walk         640x360        60  128    59.97      16.67    16.80    16.83     5.74
+Walk         960x540        60  188    59.98      16.67    16.79    16.83     9.66
+Walk         960x720        60  188    59.97      16.67    16.81    16.85    12.20
+Walk         1280x720       60  188    59.89      16.68    17.05    17.41    15.60
+Walk         1280x720       30  128    29.99      33.35    33.45    33.50    15.35
+Scope        960x540        60  128    59.98      16.67    16.78    16.84    14.88
+Scope        960x720        60  128    47.99      20.68    20.81    41.23    20.68
+Scope        1280x720       60  128    39.67      25.01    25.17    49.92    25.01
+Freefall     960x540        60  240    59.73      16.68    16.82    35.20     7.19
+Menu         720x540        30   90    29.99      33.35    33.47    33.52     2.99
+Resumed      960x540        60   90    59.97      16.67    16.80    16.85    10.72
+
+Walk uses internal level 3 with --walk and --fire. Scope uses --level=7 --sniper.
+Freefall uses --fall=7. All tests use --fps=60 for a fixed simulation step.
+Swaps/s uses measured wall time. The cap comes from the in-game setting.
+Menu and Resumed use the final 90 intervals after changing the cap in Video.
+Other samples skip the first 60 intervals, then take at most the last 240.
+GPU ms is mean core time. These samples do not measure display scanout.

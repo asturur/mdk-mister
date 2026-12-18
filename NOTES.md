@@ -4,6 +4,16 @@ The Level 3 capture comes from an ARM run using the local GOG data. The Verilato
 
 ### Board measurements
 
+The [Video menu tests](results/video-modes.txt) cycled through all seven HDMI resolutions and switched from 4:3 to 16:9 while paused. After resuming, the final 90 intervals averaged 59.97 swaps/s. The menu at 720 × 540 and the 1280 × 720 walk both averaged 29.99 swaps/s with the 30 fps cap. The CRT profile kept a 640 × 480 buffer and retained the saved 960 × 540 HDMI choice when changing the cap. The launcher clears both PND_HZ and PND_VSYNC because either can override the swap interval requested by SDL.
+
+For widescreen at 60 Hz, 960 × 540 averaged 59.98 swaps/s in both the walk and the scope. At 1280 × 720 the scope averaged 39.67 swaps/s, with 25.01 ms of GPU work per frame. The 960 × 720 scope averaged 47.99 swaps/s. These short tests use the stock Pinedra core and measure game swaps, with no external HDMI or CRT timing measurement.
+
+The [800 × 600 HDMI run](results/hdmi-800x600.txt) used VSync, audio, MSAA off and the stock 125 MHz Pinedra core. Each opening used `--walk=5 --fire --fps=60 --wait=5`. The table samples the final 240 swap intervals, excluding initial loading. The menu, sniper scope and retained-background room ran for five seconds each. Freefall ran for nine seconds. The GPU averaged 14.87 ms in the scope, leaving less headroom than in the other samples. All ten captured BMPs measured 800 × 600. These results measure the game's framebuffer and pacing, independently of the final HDMI scaler settings.
+
+On the replacement MiSTer, five-second walk-and-fire samples in internal levels 3, 7 and 8 averaged 59.97 swaps/s each over their last 240 intervals. Freefall averaged 59.76 with a 38.34 ms transition. The HDMI and CRT scripts both launched the game and returned to the menu on normal exit. The tests captured the render buffer, leaving the analog field timing unverified on this board.
+
+The old menu loaded all eight slideshow GIFs as the 82-frame opening animation ended. The MiSTer patch decodes one image per update during the five-second idle delay. With `--menu --fps=60`, swap 168 went from 107.66 ms to 16.71 ms. The five- and nine-second BMPs each matched their respective baseline byte for byte. A separate 42 ms interval around swap 82 remains. These comparisons used HDMI timing, audio and VSync at 640 × 480.
+
 The first hardware pass used 640 × 480, VSync and audio, before the panorama and mirror passes were added. Level 7 walk averaged 60.06 swaps/s over 720 gameplay intervals after the first eight loading and startup intervals. Its slowest gameplay interval was 18.72 ms. The full process including loading averaged 44.0 swaps/s.
 
 Five-second walk and fire tests sampled the last 240 intervals per starting area. Rates are application swaps. The number of distinct frames actually displayed may differ. These short tests say little about later arenas.
@@ -21,6 +31,12 @@ After moving the mixer to 48 kHz, skipping inaudible samples and streaming menu 
 
 ### Visual checks on MiSTer
 
+At 800 × 600, internal level 3 produced distinct frames for all four combinations of Bilinear and Mipmaps. The sampled 2× health and inventory digits stayed identical. Switching mipmaps on from pause with bilinear already enabled gave the same image as starting with both enabled outside the item message rectangle. Pinedra builds missing mip levels on upload. The FPGA selects the nearest level and samples one texel or blends four within that level. The HUD, menus and streams stay at level zero with nearest sampling.
+
+With a 60 fps cap, both filters together and both off measured 59.97 swaps/s after the first 60 swaps. These short HDMI tests used `--fps=60` and a 2× HUD. The level 3 walk (`--walk=5 --fire --wait=4`, 188 intervals) used a peak texture heap of 20.1 MB with both enabled and 15.4 MB with both off. The level 7 scope (`--sniper --wait=3`, 128 intervals) used 18.1 MB and 14.8 MB respectively. These samples exclude initial loading and texture generation stalls.
+
+For the HUD check, capture the same 800 × 600 frame with `hud_scale=1` and `hud_scale=2` using `--level=3 --give=SW_GATT,SW_HBOMB,SW_HBOMB,SW_DUMMY,SW_KEY,SW_TWIST --fps=60 --wait=1.5`. Pinedra resampled repeating textures with non-power-of-two dimensions even with nearest filtering. Clamping overlay textures to the edge let the SDK pad them instead. All 4,784 sampled pixels in opaque parts of the health and inventory readouts matched a 2× replication of the 1× capture. I also checked the zoom number at full zoom at 640 × 360 and 960 × 540.
+
 The [depth test](port/main.cpp) draws an inclined decal, its wall and an object in the other arena at seven distances and eight camera depths each. A 320 × 240 centre sample showed [172,800 incorrect pixels](results/depth-before.txt) out of 4,300,800. Adding 32 D24 units of polygon offset per decal layer reduced this to [zero](results/depth-after.txt). The same test retained all 76,800 sampled pixels across a swap with no scene draws. This covers a controlled case. Very distant layers near other geometry still merit inspection.
 
 The [board results](results/visual-checks.txt) include three stages. The first sampled all six openings with the sky enabled, each around 60 swaps/s. The second includes the decal offset and isolated the moving track in freefall. The last preloaded the static terrain, reducing the interval at the transition from 128.85 ms to 37.25 ms. The 60 intervals around that transition averaged 59.07 swaps/s. The later dive averaged 60.05. These are brief samples, with no monitor capture or full playthrough.
@@ -35,7 +51,7 @@ bash port/test-visual.sh intro fire keep exit fall dive stream menu sniper
 python3 port/check-visual.py build/board/visual.XXXXXX
 ```
 
-Each scene captures ten consecutive simulation frames at 640 × 480. Blocking readback slows playback. Timing uses the preceding 60 swap intervals where available. Spikes are single-frame channel changes of at least 48 levels that return within 8 levels. The checker reports the most affected 16 × 16 tile for review. Motion, gunfire and scripted flashes can also trigger it. Framebuffer captures cannot detect scanout or CRT field faults.
+Each scene captures ten consecutive simulation frames at 800 × 600 by default. Set `MDK_HDMI_MODE=640x480` to repeat the earlier checks. Blocking readback slows playback. Timing uses the preceding 60 swap intervals where available. Spikes are single-frame channel changes of at least 48 levels that return within 8 levels. The checker reports the most affected 16 × 16 tile for review. Motion, gunfire and scripted flashes can also trigger it. Framebuffer captures cannot detect scanout or CRT field faults.
 
 ### Implementation and limits
 
@@ -58,7 +74,7 @@ bash port/check-game-rtl.sh build/capture/game.XXXXXX
 python3 port/timings.py build/board/mdk-first
 ```
 
-With the matching core loaded and the launcher idle, a direct test on the board is `cd /media/fat/mdk && MDK_BENCH=1 ./hdmi.sh --level=8 --walk=4 --fire --wait=5 --screenshot=/tmp/check.bmp`. It writes a fresh frame log to `/tmp/mdk-hdmi.csv`, temporary test saves and settings to `/tmp/mdk-bench`, and the driver log to `/tmp/mdk-hdmi.log`. Normal runs use `/media/fat/mdk/user`.
+With the matching core loaded and idle, a direct test on the board is `cd /media/fat/mdk && MDK_BENCH=1 ./hdmi.sh --level=8 --walk=4 --fire --wait=5 --screenshot=/tmp/check.bmp`. It writes a fresh frame log to `/tmp/mdk-hdmi.csv`, temporary test saves and settings to `/tmp/mdk-bench`, and the driver log to `/tmp/mdk-hdmi.log`. Normal runs use `/media/fat/mdk/user`.
 
 ## Earlier synthetic video test
 

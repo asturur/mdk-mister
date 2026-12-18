@@ -13,17 +13,16 @@ sshcmd=(ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 "$peer")
     cat /tmp/CORENAME; echo'
 out=$(mktemp -d "$PWD/build/deploy.XXXXXX")
 unzip -q build/mdk-mister.zip -d "$out"
-# Do not install anything except the game and its three entry points.
+# Only install the game and its two MGL profiles in Other.
 cmp "$out/mdk/mdk-mister" build/game/mdk-mister
 cmp "$out/mdk/core/PinedraMDK.rbf" ".tools/pinedra-sdk-0.5.81/core/Pinedra SDK.rbf"
-(cd "$out" && find mdk _Other Scripts -type f -print0 | xargs -0 shasum -a 256) > "$out/manifest"
+(cd "$out" && find mdk _Other -type f -print0 | xargs -0 shasum -a 256) > "$out/manifest"
 # Leave unrelated files and user saves intact. Never delete destinations.
 export RSYNC_RSH="ssh -S '$socket' -o BatchMode=yes -o ConnectTimeout=8"
 rsync -rt --checksum "$out/mdk/" "$peer:/media/fat/mdk/"
-rsync -rt --ignore-existing "$out/_Other" "$out/Scripts" "$peer:/media/fat/"
+rsync -rt --checksum "$out/_Other/" "$peer:/media/fat/_Other/"
 "${sshcmd[@]}" 'set -e
     cd /media/fat
     sha256sum -c -
     ./mdk/hdmi.sh --check >/dev/null
-    ./mdk/crt.sh --check >/dev/null
-    ./Scripts/MDK_Launcher.sh' < "$out/manifest"
+    ./mdk/crt.sh --check >/dev/null' < "$out/manifest"

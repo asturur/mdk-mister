@@ -7,13 +7,67 @@ unzip -q build/mdk-mister.zip -d "$out"
 cmp "$out/mdk/core/PinedraMDK.rbf" ".tools/pinedra-sdk-0.5.81/core/Pinedra SDK.rbf"
 cmp "$out/mdk/mdk-mister" build/game/mdk-mister
 test ! -e "$out/mdk/game-data"
+test ! -e "$out/Scripts"
+test ! -e "$out/mdk/launcher.sh"
+test "$(find "$out" -iname '*.mgl' | wc -l)" -eq 2
+test "$(find "$out/_Other" -type f | wc -l)" -eq 2
+test -x "$out/mdk/start-game.sh"
+for profile in HDMI CRT; do
+    entry="$out/_Other/MDK $profile.mgl"
+    grep -qF '<rbf>mdk/core/PinedraMDK</rbf>' "$entry"
+    grep -qF "<setname same_dir=\"1\">MDK $profile</setname>" "$entry"
+done
 docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /tmp \
     -e TOUR="${TOUR:-0}" -e SEED="${SEED:-1}" -v "$out:/card:ro" -v "$PWD/build/game:/test:ro" \
     -v "${MDK_DATA_DIR:-$PWD/game-data}:/data:ro" -w /tmp \
     -e LD_LIBRARY_PATH=/card/mdk/lib -e LD_BIND_NOW=1 -e MDK_DATA_DIR=/data -e MDK_USER_DIR=/tmp/user \
     debian:bullseye-slim sh -ec '
-    /card/mdk/hdmi.sh --check >/dev/null
-    /card/mdk/crt.sh --check >/dev/null
+    for mode in hdmi crt; do
+        /card/mdk/$mode.sh --check > /tmp/profile
+        case "$mode" in
+            hdmi) grep "^hdmi 800x600 " /tmp/profile ;;
+            crt) grep "^crt 640x480 " /tmp/profile ;;
+        esac
+    done
+    for mode in 640x480 720x540 800x600 960x720 640x360 960x540 1280x720; do
+        MDK_HDMI_MODE=$mode PND_HZ=60 PND_VSYNC=1 /card/mdk/hdmi.sh --check > /tmp/profile
+        grep "^hdmi $mode vsync=game " /tmp/profile
+    done
+    if MDK_HDMI_MODE=1920x1080 /card/mdk/hdmi.sh --check 2>/dev/null; then exit 1; fi
+    export PND_MODE=800x600
+    # Keep one settings folder across sessions to exercise the launch profiles.
+    video_test() {
+        /test/mdk-capture --hidden --original --mute --screenshot=/tmp/check.bmp "$@" > /tmp/video.log 2>&1 || { tail /tmp/video.log; exit 1; }
+        grep -E "^Menu: |render target" /tmp/video.log
+        grep -q "unsupported=0 dropped=0 overflow=0" /tmp/video.log
+    }
+    video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Right@0.6,Menu.Right@0.7,Menu.Right@0.8,Menu.Right@0.9,Menu.Right@1,Menu.Down@1.2,Menu.Accept@1.4,Menu.Down@1.5,Menu.Right@1.6,Menu.Down@1.8,Menu.Right@2,Menu.Down@2.2,Menu.Accept@2.4 --wait=2.7
+    grep -Fqx "Menu: Resolution: 800x600 (4:3) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
+    for size in 800x600 960x720 640x360 960x540 1280x720 640x480 720x540; do
+        grep -q "render target $size," /tmp/video.log
+    done
+    grep -qx "exclusive_size=720x540" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "frame_limit=30" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "hud_scale=2" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "bilinear=True" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "mipmaps=True" "$MDK_USER_DIR/settings.cfg"
+    MDK_HDMI_MODE=800x600 video_test --menu --wait=0.5
+    grep -q "render target 800x600" /tmp/video.log
+    video_test --level=3 --wait=4 --press=Menu.Back@1,Menu.Down@1.2,Menu.Down@1.3,Menu.Accept@1.4,Menu.Accept@1.6,Menu.Left@1.8,Menu.Left@1.9,Menu.Left@2,Menu.Down@2.2,Menu.Down@2.4,Menu.Down@2.6,Menu.Left@2.8,Menu.Back@3,Menu.Back@3.2,Menu.Back@3.4
+    grep -Fqx "Menu: Resolution: 720x540 (4:3) | FPS cap: 30 | HUD scale: 2x | Bilinear: On | Mipmaps: On | Back" /tmp/video.log
+    grep -q "render target 960x540" /tmp/video.log
+    grep -qx "exclusive_size=960x540" "$MDK_USER_DIR/settings.cfg"
+    MDK_PROFILE=crt PND_MODE=640x480 video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Down@0.6,Menu.Left@0.7,Menu.Down@0.9,Menu.Down@1.1,Menu.Accept@1.3 --wait=1.6
+    grep -Fqx "Menu: CRT: 640x480 (fixed) | FPS cap: 30 | HUD scale: 2x | Bilinear: Off | Mipmaps: On | Back" /tmp/video.log
+    grep -q "render target 640x480" /tmp/video.log
+    grep -qx "exclusive_size=960x540" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "frame_limit=60" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "hud_scale=1" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "bilinear=False" "$MDK_USER_DIR/settings.cfg"
+    grep -qx "mipmaps=False" "$MDK_USER_DIR/settings.cfg"
+    printf "bilinear=bad\nmipmaps=invalid\nhud_scale=1.5\nhud_scale=0\nhud_scale=999\n" >> "$MDK_USER_DIR/settings.cfg"
+    video_test --menu --options --press=Menu.Accept@0.3 --wait=0.6
+    grep -Fqx "Menu: Resolution: 960x540 (16:9) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
     scenes="menu options fall sniper keep 3 4 5 6 7 8"
     if [ "$TOUR" = 1 ]; then scenes="3 4 5 6 7 8"; fi
     for scene in $scenes; do
@@ -35,6 +89,7 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
         export MDK_USER_DIR="/tmp/user-$scene"
         /test/mdk-capture --hidden --original --mute --wait="$wait" --screenshot=/tmp/check.bmp "$@" > /tmp/log 2>&1 || { tail /tmp/log; exit 1; }
         grep -E "Level [0-9]:|Kurt at|Soak end|Soak problem|^Kurt died|^Stream after|frame=" /tmp/log
+        grep -q "render target $PND_MODE" /tmp/log
         if [ "$scene" = keep ]; then grep -F "(Keep)" /tmp/log; fi
         if [ "$TOUR" = 1 ]; then
             # Same end conditions as the upstream soak_test.sh.

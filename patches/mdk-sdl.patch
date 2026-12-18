@@ -224,6 +224,22 @@ index 8b588c8c9027dfbe23e59ef14cdf3a93174e259b..9b26ae13da31285b7a552223f2d554b7
          }
      }
  }
+diff --git a/src/engine/platform/Display.h b/src/engine/platform/Display.h
+index c83699efd232350030fe32d0894645c4534dd99e..c7984e6bdd5492c73bb44ac6aadddb7ba3bc1b50 100644
+--- a/src/engine/platform/Display.h
++++ b/src/engine/platform/Display.h
+@@ -87,7 +87,11 @@ namespace Mdk::Engine::Platform
+     struct FrameLimiter
+     {
+         static constexpr int Off = 0;
++#ifdef MDK_PINEDRA
++        static constexpr std::array<int, 2> Limits{30, 60};
++#else
+         static constexpr std::array<int, 4> Limits{Off, 60, 120, 144};
++#endif
+ 
+         // What's left of a frame's time after `elapsed`.
+         static TimeSpan Remaining(TimeSpan elapsed, int limit);
 diff --git a/src/engine/platform/HeadTracker.h b/src/engine/platform/HeadTracker.h
 index 60e4cdb3845291c7f49ea9c273983e88f45e124c..0932cb71378b810e4550ab523c9a09fd92df12c7 100644
 --- a/src/engine/platform/HeadTracker.h
@@ -273,10 +289,21 @@ index 7e463dd9c96a5bcfc7a6073428becc922789de21..8a6d9731ead563ed9538ee67c5028bb8
  #include "core/Dictionary.h"
  #include "core/Numerics.h"
 diff --git a/src/engine/platform/Window.h b/src/engine/platform/Window.h
-index ef0b50c3fb064402098753c37d00a2434c803740..f8d718731c2d2fe0b85c8b70b017af12d4178415 100644
+index ef0b50c3fb064402098753c37d00a2434c803740..c92c64da3085fc3c049ec08c57b2223cf061acae 100644
 --- a/src/engine/platform/Window.h
 +++ b/src/engine/platform/Window.h
-@@ -169,10 +169,15 @@ namespace Mdk::Engine::Platform
+@@ -70,6 +70,10 @@ namespace Mdk::Engine::Platform
+         // always fullscreen on a touch screen (a phone). Acts only on a change (a window resized by
+         // hand keeps its size), never on a hidden window.
+         void Apply(const DisplaySetup& setup);
++#ifdef MDK_PINEDRA
++        void SetFrameLimit(int fps);
++        void ApplyPendingSize();
++#endif
+ 
+         Platform::Fullscreen Fullscreen() const;
+ 
+@@ -169,10 +173,15 @@ namespace Mdk::Engine::Platform
          // The text input asked for (SetTyping).
          Typing _typing = Typing::Off;
  
@@ -419,7 +446,7 @@ index 4ac20b88e69e32be88f8feffc705497536b43abe..732c5f119374dc2d0a4a5f9bd888c74e
      {
          auto seed = std::hash<std::string>{}(key.Program);
 diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
-index 22f32e8488f10f17970c758719ad6618c62fbcf5..cd3b5290e10a434f29030b96c771dd4cabfad0a0 100644
+index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a1943b3dd 100644
 --- a/src/engine/render/Renderer.h
 +++ b/src/engine/render/Renderer.h
 @@ -9,7 +9,9 @@
@@ -432,18 +459,21 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..cd3b5290e10a434f29030b96c771dd4c
  
  #include <array>
  #include <functional>
-@@ -337,6 +339,10 @@ namespace Mdk::Engine::Render
+@@ -337,6 +339,13 @@ namespace Mdk::Engine::Render
          };
  
          explicit Renderer(Platform::Window& window, GpuBackend backend = GpuBackend::Auto);
 +#ifdef MDK_PINEDRA
 +        // The platform owns the GL context. Also used by emulated-device tests.
 +        explicit Renderer(void (*swap)());
++        void ResizeTarget(Platform::Resolution size);
++        int HudScale = 1;
++        void SetTextureFiltering(bool bilinear, bool mipmaps);
 +#endif
          // C#'s Dispose.
          ~Renderer();
          Renderer(const Renderer&) = delete;
-@@ -388,6 +394,10 @@ namespace Mdk::Engine::Render
+@@ -388,6 +397,10 @@ namespace Mdk::Engine::Render
  
          // An 8-bit index texture; frames of animated ones stacked vertically.
          int CreateIndexTexture(int width, int height, std::span<const byte> indices);
@@ -454,7 +484,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..cd3b5290e10a434f29030b96c771dd4c
  
          // New pixels for a texture of the same size (a video's frame, a fading palette).
          void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
-@@ -540,6 +550,30 @@ namespace Mdk::Engine::Render
+@@ -540,6 +553,30 @@ namespace Mdk::Engine::Render
          long long ColourBytes() const;
  
      private:
@@ -485,7 +515,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..cd3b5290e10a434f29030b96c771dd4c
          // ---- Renderer.cs ----
  
          static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-@@ -1251,5 +1285,6 @@ namespace Mdk::Engine::Render
+@@ -1251,5 +1288,6 @@ namespace Mdk::Engine::Render
          SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
  
          void DisposeColours();
@@ -661,6 +691,85 @@ index c43e1316fbf43767887b9918da8a626df14e84a5..cdf5fb8e317edc416e58dea9ee1fad94
      }
  
      std::string TechInfo::Display(const ScreenInfo& screen)
+diff --git a/src/game/fall/FallHud.cpp b/src/game/fall/FallHud.cpp
+index a0fdba02343a161758480f05866a394d66116e44..17d2c0b35f3bc7aa6c9797fa1b2de4557e4921d2 100644
+--- a/src/game/fall/FallHud.cpp
++++ b/src/game/fall/FallHud.cpp
+@@ -5,6 +5,7 @@
+ #include "formats/Font.h"
+ #include "formats/SpriteAnimation.h"
+ #include "game/hud/FontView.h"
++#include "game/hud/HudLayout.h"
+ #include "game/hud/HudView.h"
+ #include "game/hud/Messages.h"
+ #include "game/mods/CanvasImages.h"
+@@ -53,17 +54,25 @@ namespace Mdk::Game::Fall
+     // Draws it; red (0-1) sizes the skull while Kurt dies.
+     void FallHud::Draw(int health, const Kurt::Inventory& inventory, Life life, float red)
+     {
+-        auto width = _renderer.CanvasWidth();
++        const Hud::HudLayout hud(_renderer);
+         if (life == Life::Dying)
+         {
+-            auto size = _skull.Size * MathF::Min(red * SkullGrowth, 1.f);
+-            DrawImage(_skull, Vector2(width / 2.f, ViewCentreY) - size / 2.f, size);
++            auto growth = MathF::Min(red * SkullGrowth, 1.f);
++#ifdef MDK_PINEDRA
++            auto x = MathF::Floor((hud.Width - _skull.Size.X) / 2.f);
++            auto y = MathF::Floor((hud.Height - _skull.Size.Y) / 2.f);
++            _renderer.DrawImage(_skull.Texture, _palette, _skull.Size, {0, 0, _skull.Size.X, _skull.Size.Y},
++                hud.ToCanvas({x, y, _skull.Size.X, _skull.Size.Y}), Vector4(1.f, 1.f, 1.f, growth));
++#else
++            auto size = _skull.Size * growth;
++            DrawImage(_skull, Vector2(hud.Width / 2.f, ViewCentreY) - size / 2.f, size);
++#endif
+         }
+ 
+-        Messages->Draw(width);
++        Messages->Draw(hud);
+ 
+         // The health panel at the bottom right; the number blinks when health is low.
+-        auto panel = Vector2(width - (_panel.Size.X + PanelRight), Engine::Render::Renderer::CanvasHeight - (_panel.Size.Y + PanelBottom));
++        auto panel = Vector2(hud.Width - (_panel.Size.X + PanelRight), hud.Height - (_panel.Size.Y + PanelBottom));
+         DrawImage(_panel, panel, _panel.Size);
+         if (health > LowHealth || _blink < BlinkOn)
+         {
+@@ -77,6 +86,7 @@ namespace Mdk::Game::Fall
+     void FallHud::DrawInventory(const Kurt::Inventory& inventory)
+     {
+         const auto& slots = inventory.Slots();
++        const Hud::HudLayout hud(_renderer);
+         for (auto i = 0; i < static_cast<int>(slots.size()); i++)
+         {
+             auto item = slots[i].Item;
+@@ -88,7 +98,7 @@ namespace Mdk::Game::Fall
+             }
+ 
+             const auto& icon = _icons[frame];
+-            auto anchor = IconAnchor() + Vector2(i * SlotStep, 0.f);
++            auto anchor = IconAnchor() + hud.SlotOffset(i, SlotStep, hud.Width - _panel.Size.X - PanelRight);
+             DrawImage(icon, anchor - Vector2(static_cast<float>(icon.HotspotX), static_cast<float>(icon.HotspotY)), icon.Size);
+             auto shown = item == Kurt::Inventory::Item::SuperChainGun ? inventory.SuperChainGun : count;
+             if (shown > 1)
+@@ -101,7 +111,7 @@ namespace Mdk::Game::Fall
+     void FallHud::DrawImage(const Image& image, Vector2 at, Vector2 size)
+     {
+         _renderer.DrawImage(image.Texture, _palette, image.Size, RectangleF(0.f, 0.f, image.Size.X, image.Size.Y),
+-            RectangleF(at.X, at.Y, size.X, size.Y), Vector4::One());
++            Hud::HudLayout(_renderer).ToCanvas({at.X, at.Y, size.X, size.Y}), Vector4::One());
+     }
+ 
+     // A number (at most 999) centred on at.X, 8-pixel digits (0x420bd0).
+@@ -112,7 +122,8 @@ namespace Mdk::Game::Fall
+         for (auto c : text)
+         {
+             auto source = RectangleF(static_cast<float>((c - '0') * DigitWidth), 0.f, static_cast<float>(DigitWidth), _digits.Size.Y);
+-            _renderer.DrawImage(_digits.Texture, _palette, _digits.Size, source, RectangleF(x, at.Y, static_cast<float>(DigitWidth), _digits.Size.Y), Vector4::One());
++            _renderer.DrawImage(_digits.Texture, _palette, _digits.Size, source,
++                Hud::HudLayout(_renderer).ToCanvas({x, at.Y, static_cast<float>(DigitWidth), _digits.Size.Y}), Vector4::One());
+             x += DigitWidth;
+         }
+     }
 diff --git a/src/game/fall/FallView.cpp b/src/game/fall/FallView.cpp
 index 8beb3f6454780b8545547f7865329cb73b86d555..1f95599f00a7da5812dc1a40e06481d5404e6ff1 100644
 --- a/src/game/fall/FallView.cpp
@@ -842,6 +951,126 @@ index 4c5ec9bded163c77ee322c1e79d157ff2836b0d5..35a29027bef2fafedcd64b2a523e1a1e
          std::vector<Image> _crawler;
          Image _space;
          Image _moon;
+diff --git a/src/game/flow/Game.cpp b/src/game/flow/Game.cpp
+index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..3be225aa9299a9821ff0004b0a602113d878dddd 100644
+--- a/src/game/flow/Game.cpp
++++ b/src/game/flow/Game.cpp
+@@ -153,7 +153,12 @@ namespace Mdk::Game::Flow
+         _settings = std::make_unique<Settings>(Settings::Load(Settings::PathIn(folder)));
+         auto& settings = *_settings;
+         auto visibility = _options.Display == Display::Hidden ? Visibility::Hidden : Visibility::Shown;
++#ifdef MDK_PINEDRA
++        // Open the saved HDMI size before the renderer primes the first framebuffer.
++        auto size = settings.ExclusiveSize.value_or(Engine::Platform::Resolution{});
++#else
+         auto size = visibility == Visibility::Shown ? settings.WindowSize : Settings::DefaultWindow;
++#endif
+         _window = std::make_unique<Engine::Platform::Window>("MDK", size.Width, size.Height, visibility);
+         _renderer = std::make_unique<Engine::Render::Renderer>(*_window, Backend(_options.Gpu, settings));
+         if (_options.HiddenSize.has_value())
+@@ -326,6 +331,12 @@ namespace Mdk::Game::Flow
+             }
+ 
+             _ui->Dev->Profiler.EndFrame();
++#ifdef MDK_PINEDRA
++            // The paused scene and HUD are already queued when the menu handles
++            // input. Change aspect only between complete frames.
++            _window->ApplyPendingSize();
++            _renderer->ResizeTarget(_window->Desktop().Size());
++#endif
+             WatchScreen();
+             LimitFrame(Since(clock), test ? TestRun::Yes : TestRun::No);
+             if (_perf != nullptr)
+diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
+index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..2ac02a710f0e27fee054c5feed81726693058a97 100644
+--- a/src/game/flow/Settings.cpp
++++ b/src/game/flow/Settings.cpp
+@@ -161,6 +161,11 @@ namespace Mdk::Game::Flow
+             std::format("render_scale={}", RenderScale),
+             std::format("vsync={}", EnumNames::Name(VSync, Names::VSync)),
+             std::format("frame_limit={}", FrameLimit),
++#ifdef MDK_PINEDRA
++            std::format("hud_scale={}", HudScale),
++            std::format("bilinear={}", BoolText(Bilinear)),
++            std::format("mipmaps={}", BoolText(Mipmaps)),
++#endif
+             std::format("gpu_backend={}", EnumNames::Name(Backend, Names::GpuBackend)),
+             std::format("gamma={}", Str::FromFloat(Gamma)),
+             std::format("difficulty={}", EnumNames::Name(Difficulty, Names::Difficulty)),
+@@ -320,6 +325,14 @@ namespace Mdk::Game::Flow
+         {
+             FrameLimit = Str::TryParseInt(value, number) && Contains(Engine::Platform::FrameLimiter::Limits, number) ? number : FrameLimit;
+         }
++#ifdef MDK_PINEDRA
++        else if (name == "hud_scale")
++        {
++            if (Str::TryParseInt(value, number) && (number == 1 || number == 2)) HudScale = number;
++        }
++        else if (name == "bilinear" && TryParseBool(value, flag)) Bilinear = flag;
++        else if (name == "mipmaps" && TryParseBool(value, flag)) Mipmaps = flag;
++#endif
+         else if (name == "gpu_backend")
+         {
+             TryParseDefined(value, Names::GpuBackend, Backend);
+@@ -400,7 +413,13 @@ namespace Mdk::Game::Flow
+         audio.SetBusGain(Engine::Audio::Bus::Music, Gain(MusicVolume));
+         audio.SetBusGain(Engine::Audio::Bus::Effects, Gain(EffectsVolume));
+         audio.MusicFilter = MusicFilter ? Engine::Audio::Filter::On : Engine::Audio::Filter::Off;
++#ifdef MDK_PINEDRA
++        window.SetFrameLimit(FrameLimit);
++        renderer.HudScale = HudScale;
++        renderer.SetTextureFiltering(Bilinear, Mipmaps);
++#else
+         window.Apply(Engine::Platform::DisplaySetup{Fullscreen, WindowSize, ExclusiveSize});
++#endif
+         renderer.RenderScale = RenderScale;
+         renderer.SetVSync(VSync);
+         renderer.Gamma = Gamma;
+diff --git a/src/game/flow/Settings.h b/src/game/flow/Settings.h
+index 615f173ce8741a07c4f349333faef6ed0abe77d5..fc9ffb701e7385831a6765df82b0c34d6fd5d60e 100644
+--- a/src/game/flow/Settings.h
++++ b/src/game/flow/Settings.h
+@@ -80,8 +80,16 @@ namespace Mdk::Game::Flow
+         int RenderScale = Engine::Render::Renderer::FullScale;
+ #endif
+         Engine::Render::VSync VSync = Engine::Render::VSync::On;
++#ifdef MDK_PINEDRA
++        // One frame every refresh or every other refresh on a 60 Hz output.
++        int FrameLimit = 60;
++        int HudScale = 1;
++        bool Bilinear = false;
++        bool Mipmaps = false;
++#else
+         // Frames a second at most with VSync off or adaptive (FrameLimiter.Limits).
+         int FrameLimit = Engine::Platform::FrameLimiter::Off;
++#endif
+         // SDL_GPU's driver, from the next start.
+         Engine::Render::GpuBackend Backend = Engine::Render::GpuBackend::Auto;
+         // The display's gamma (Renderer.Gamma): above 1 brighter.
+diff --git a/src/game/hud/BomberOverlay.cpp b/src/game/hud/BomberOverlay.cpp
+index 4ef8a6e802efdab593773cf839fdeab7b63919d0..995b148ed9c6b865f3b829e16f768b246a60521b 100644
+--- a/src/game/hud/BomberOverlay.cpp
++++ b/src/game/hud/BomberOverlay.cpp
+@@ -9,6 +9,7 @@
+ #include "formats/Palette.h"
+ #include "formats/Texture.h"
+ #include "game/hud/FontView.h"
++#include "game/hud/HudLayout.h"
+ #include "game/mods/CanvasImages.h"
+ 
+ namespace Mdk::Game::Hud
+@@ -53,7 +54,10 @@ namespace Mdk::Game::Hud
+         DrawImage(_cross, origin + Vector2(MathF::Round(sight.Cursor.X), MathF::Round(sight.Cursor.Y)));
+         auto digits = std::to_string(sight.Bombs);
+         auto text = std::span<const byte>(reinterpret_cast<const byte*>(digits.data()), digits.size());
+-        _font->Draw(text, origin.X + CountRight - _font->Width(text), origin.Y + CountBaseline);
++        const HudLayout hud(_renderer);
++        auto right = MathF::Round((origin.X + CountRight) / hud.Unit);
++        auto baseline = MathF::Round((origin.Y + CountBaseline) / hud.Unit);
++        _font->Draw(text, (right - _font->Width(text)) * hud.Unit, baseline * hud.Unit, hud.Unit);
+     }
+ 
+     void BomberOverlay::DrawImage(const Image& image, Vector2 at)
 diff --git a/src/game/hud/FontView.cpp b/src/game/hud/FontView.cpp
 index 415f47432b3a5a96b7ede59b0154c9f0b0d4e7ad..295bbad7e214bd1f47e3cf062ac15b2b73414454 100644
 --- a/src/game/hud/FontView.cpp
@@ -899,15 +1128,297 @@ index 415f47432b3a5a96b7ede59b0154c9f0b0d4e7ad..295bbad7e214bd1f47e3cf062ac15b2b
              auto target = RectangleF(x, y - glyph.Ascent * scale, glyph.Width * scale, height * scale);
              _renderer.DrawImage(_texture, _palette, _size, source, target, Vector4(1.f, 1.f, 1.f, alpha));
              x += glyph.Width * scale;
+diff --git a/src/game/hud/HudLayout.h b/src/game/hud/HudLayout.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb2d7c2ab2371dce64eef62460314c25c036343a
+--- /dev/null
++++ b/src/game/hud/HudLayout.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include "engine/render/Renderer.h"
++
++namespace Mdk::Game::Hud
++{
++    // Lay out the HUD in original sprite pixels. Convert to the 360-high
++    // canvas only at draw time, leaving the camera and menu layout alone.
++    struct HudLayout
++    {
++        float Width, Height, Unit, Pixel;
++
++        explicit HudLayout(const Engine::Render::Renderer& renderer)
++        {
++#ifdef MDK_PINEDRA
++            const auto target = renderer.Target();
++            Width = static_cast<float>(target.Width / renderer.HudScale);
++            Height = static_cast<float>(target.Height / renderer.HudScale);
++            Pixel = Engine::Render::Renderer::CanvasHeight / target.Height;
++            Unit = Pixel * renderer.HudScale;
++#else
++            Width = renderer.CanvasWidth();
++            Height = Engine::Render::Renderer::CanvasHeight;
++            Unit = Pixel = 1.f;
++#endif
++        }
++
++        RectangleF ToCanvas(RectangleF r) const
++        {
++            return {r.X * Unit, r.Y * Unit, r.Width * Unit, r.Height * Unit};
++        }
++
++        // Keep the five 48-pixel inventory slots clear of the health panel.
++        // At 640 pixels wide and 2x, the last slot moves up one row.
++        Vector2 SlotOffset(int index, float step, float panelLeft) const
++        {
++            int columns = Math::Max(1, static_cast<int>((panelLeft - 8.f) / step));
++            return {index % columns * step, Height - Engine::Render::Renderer::CanvasHeight - index / columns * step};
++        }
++    };
++}
+diff --git a/src/game/hud/HudView.cpp b/src/game/hud/HudView.cpp
+index d494dd2bfe1f28e20d6f48395aeb4218362cb586..0b9c341d8ecc796059e8eb0827d40cfa750e2b9d 100644
+--- a/src/game/hud/HudView.cpp
++++ b/src/game/hud/HudView.cpp
+@@ -12,6 +12,7 @@
+ #include "formats/SpriteAnimation.h"
+ #include "formats/Texture.h"
+ #include "game/hud/FontView.h"
++#include "game/hud/HudLayout.h"
+ #include "game/hud/Messages.h"
+ #include "game/hud/SniperOverlay.h"
+ #include "game/hud/TimerRing.h"
+@@ -105,13 +106,14 @@ namespace Mdk::Game::Hud
+     {
+         auto width = _renderer.CanvasWidth();
+         auto height = Renderer::CanvasHeight;
++        const HudLayout hud(_renderer);
+         DrawFlashes(state, width, height);
+         if (Sniper->Visible())
+         {
+             auto blink = state.Health > LowHealth || _blink < BlinkOn ? Blink::Shown : Blink::Hidden;
+             auto panelAt = Vector2(Formats::SniperScreen::ViewWidth - (_panel.Size.X + PanelRight), Formats::SniperScreen::ViewHeight - (_panel.Size.Y + PanelBottom));
+             Sniper->Draw(width, state.Health, blink, panelAt, _panel.Size);
+-            Messages->Draw(width);
++            Messages->Draw(hud);
+             return;
+         }
+ 
+@@ -122,7 +124,7 @@ namespace Mdk::Game::Hud
+         }
+ 
+         // Health panel at the bottom right; the number blinks when health is low.
+-        auto panel = Vector2(width - (_panel.Size.X + PanelRight), height - (_panel.Size.Y + PanelBottom));
++        auto panel = Vector2(hud.Width - (_panel.Size.X + PanelRight), hud.Height - (_panel.Size.Y + PanelBottom));
+         UpdateTimer(state.TimeLeft);
+         DrawImage(_panel, panel, Vector4::One());
+         if (state.Health > LowHealth || _blink < BlinkOn)
+@@ -136,7 +138,7 @@ namespace Mdk::Game::Hud
+         DrawInventory(state);
+ 
+         DrawBar(state.BarHealth, state.BarMax);
+-        Messages->Draw(width);
++        Messages->Draw(hud);
+     }
+ 
+     void HudView::DrawFlashes(const HudState& state, float width, float height)
+@@ -144,7 +146,9 @@ namespace Mdk::Game::Hud
+         if (state.Dead)
+         {
+             auto alpha = Math::Clamp(state.HurtFlash / FlashMax, 0.f, 1.f);
+-            DrawImage(_skull, Vector2(width, height) / 2.f - _skull.Size / 2.f, Vector4(1.f, 1.f, 1.f, alpha));
++            const HudLayout hud(_renderer);
++            DrawImage(_skull, Vector2(MathF::Floor((hud.Width - _skull.Size.X) / 2.f),
++                MathF::Floor((hud.Height - _skull.Size.Y) / 2.f)), Vector4(1.f, 1.f, 1.f, alpha));
+         }
+         else if (state.HurtFlash > 0.f)
+         {
+@@ -212,7 +216,7 @@ namespace Mdk::Game::Hud
+     void HudView::DrawImage(const Image& image, Vector2 at, Vector4 tint)
+     {
+         _renderer.DrawImage(image.Texture, _palette, image.Size, RectangleF(0.f, 0.f, image.Size.X, image.Size.Y),
+-            RectangleF(at.X, at.Y, image.Size.X, image.Size.Y), tint);
++            HudLayout(_renderer).ToCanvas({at.X, at.Y, image.Size.X, image.Size.Y}), tint);
+     }
+ 
+     void HudView::DrawNumber(int value, Vector2 at)
+@@ -223,7 +227,7 @@ namespace Mdk::Game::Hud
+         {
+             auto digit = c - '0';
+             auto source = RectangleF(static_cast<float>(digit * DigitWidth), 0.f, static_cast<float>(DigitWidth), _digits.Size.Y);
+-            _renderer.DrawImage(_digits.Texture, _palette, _digits.Size, source, RectangleF(x, at.Y, static_cast<float>(DigitWidth), _digits.Size.Y),
++            _renderer.DrawImage(_digits.Texture, _palette, _digits.Size, source, HudLayout(_renderer).ToCanvas({x, at.Y, static_cast<float>(DigitWidth), _digits.Size.Y}),
+                 Vector4::One());
+             x += DigitWidth;
+         }
+@@ -232,12 +236,15 @@ namespace Mdk::Game::Hud
+     void HudView::DrawInventory(const HudState& state)
+     {
+         auto slots = static_cast<int>(state.Slots.size());
++        const HudLayout hud(_renderer);
++        const float panelLeft = hud.Width - _panel.Size.X - PanelRight;
+         if (state.Selected < slots && state.Slots[state.Selected].Item != SuperChainGun)
+         {
+             auto box = SelectionBox;
+-            box.Offset(state.Selected * SlotStep, 0.f);
+-            _renderer.FillRect(RectangleF::Inflate(box, -1.f, -1.f), SelectionFill);
+-            _renderer.FrameRect(box, 1.f, SelectionFrame);
++            auto offset = hud.SlotOffset(state.Selected, SlotStep, panelLeft);
++            box.Offset(offset.X, offset.Y);
++            _renderer.FillRect(hud.ToCanvas(RectangleF::Inflate(box, -1.f, -1.f)), SelectionFill);
++            _renderer.FrameRect(hud.ToCanvas(box), hud.Unit, SelectionFrame);
+         }
+ 
+         for (auto i = 0; i < slots; i++)
+@@ -250,7 +257,7 @@ namespace Mdk::Game::Hud
+             }
+ 
+             const auto& icon = _icons[frame];
+-            auto anchor = IconAnchor + Vector2(i * SlotStep, 0.f);
++            auto anchor = IconAnchor + hud.SlotOffset(i, SlotStep, panelLeft);
+             DrawImage(icon, anchor - Vector2(static_cast<float>(icon.HotspotX), static_cast<float>(icon.HotspotY)), Vector4::One());
+             auto shown = item == SuperChainGun ? state.SuperChainGun : count;
+             if (shown > 1)
+@@ -269,7 +276,13 @@ namespace Mdk::Game::Hud
+ 
+         auto fill = Math::Clamp(MathF::Round(health * BarScale), 0.f, static_cast<float>(BarWidth));
+         auto frame = Math::Clamp(MathF::Round(max * BarScale), 0.f, static_cast<float>(BarWidth));
+-        _renderer.FillRect(RectangleF(0.f, BarTop, fill + 1.f, BarHeight), _barFill);
+-        _renderer.FrameRect(RectangleF(0.f, BarTop, frame + 1.f, BarHeight), 1.f, _barFrame);
++        const HudLayout hud(_renderer);
++        if (frame + 1.f > hud.Width)
++        {
++            fill = MathF::Round(fill * (hud.Width - 1.f) / frame);
++            frame = hud.Width - 1.f;
++        }
++        _renderer.FillRect(hud.ToCanvas({0.f, BarTop, fill + 1.f, BarHeight}), _barFill);
++        _renderer.FrameRect(hud.ToCanvas({0.f, BarTop, frame + 1.f, BarHeight}), hud.Unit, _barFrame);
+     }
+ }
+diff --git a/src/game/hud/Messages.cpp b/src/game/hud/Messages.cpp
+index 34d08e8eb2b995c633d34aa9044eb376e064e34d..be927cc77714a5a88d5d76f3f319441b7eb71ba3 100644
+--- a/src/game/hud/Messages.cpp
++++ b/src/game/hud/Messages.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "formats/Fti.h"
+ #include "game/hud/FontView.h"
++#include "game/hud/HudLayout.h"
+ 
+ namespace Mdk::Game::Hud
+ {
+@@ -87,7 +88,7 @@ namespace Mdk::Game::Hud
+         _zoom = MathF::Min(_zoom + delta, ZoomTime);
+     }
+ 
+-    void Messages::Draw(float width)
++    void Messages::Draw(const HudLayout& hud)
+     {
+         if (!_current)
+         {
+@@ -104,6 +105,18 @@ namespace Mdk::Game::Hud
+         const auto& lines = _current->Lines;
+         for (size_t i = 0; i < lines.size(); i++)
+         {
++#ifdef MDK_PINEDRA
++            // Fade zooming messages so the glyphs keep whole pixels throughout.
++            // Prefer the small font to cutting a long message off at the edges.
++            auto& font = _big->Width(lines[i]) > hud.Width ? *_small : *_big;
++            const auto length = font.Width(lines[i]);
++            const auto unit = length > hud.Width ? hud.Pixel : hud.Unit;
++            auto x = MathF::Floor((hud.Width * hud.Unit / unit - length) / 2.f);
++            auto y = MathF::Round(Baseline / unit);
++            if (static_cast<int>(lines.size()) == MaxLines)
++                y += i == 1 ? LineOffset : -LineOffset;
++            font.Draw(lines[i], x * unit, y * unit, unit, scale);
++#else
+             auto y = Baseline;
+             if (static_cast<int>(lines.size()) == MaxLines)
+             {
+@@ -111,8 +124,9 @@ namespace Mdk::Game::Hud
+             }
+ 
+             auto& font = full && _big->Width(lines[i]) >= ViewWidth ? *_small : *_big;
+-            auto x = MathF::Round(width / 2.f - font.Width(lines[i]) * scale / 2.f);
++            auto x = MathF::Round(hud.Width / 2.f - font.Width(lines[i]) * scale / 2.f);
+             font.Draw(lines[i], x, MathF::Round(y), scale);
++#endif
+         }
+     }
+ }
+diff --git a/src/game/hud/Messages.h b/src/game/hud/Messages.h
+index 578cbcd3e2bf0bbcdd1c976a9af2a52fd3f5b125..66fb0c9e25495e095c3b22707e6d6b6bdd3c8340 100644
+--- a/src/game/hud/Messages.h
++++ b/src/game/hud/Messages.h
+@@ -18,6 +18,7 @@ namespace Mdk::Formats
+ namespace Mdk::Game::Hud
+ {
+     class FontView;
++    struct HudLayout;
+ 
+     // On-screen messages: texts of MDKFONT.FTI queued by hud_message (opcode 247), pickups and a few
+     // events (0x425400), shown one after the other in the big font (0x425474). One or two lines
+@@ -43,8 +44,8 @@ namespace Mdk::Game::Hud
+         // Advances the messages (0x425474, once per frame).
+         void Update(float delta);
+ 
+-        // Draws the current message, centred on a canvas `width` wide.
+-        void Draw(float width);
++        // Draws the current message centred on the HUD.
++        void Draw(const HudLayout& hud);
+ 
+     private:
+         // The queue has 4 entries (0x57ecf0).
+diff --git a/src/game/hud/SniperOverlay.cpp b/src/game/hud/SniperOverlay.cpp
+index fe577908efac68cd7a34535f3507e9562e0b613c..7074e33c77938ec05ba3eca6a6814f1b6ecc6317 100644
+--- a/src/game/hud/SniperOverlay.cpp
++++ b/src/game/hud/SniperOverlay.cpp
+@@ -1,4 +1,5 @@
+ #include "game/hud/SniperOverlay.h"
++#include "game/hud/HudLayout.h"
+ 
+ #include <algorithm>
+ #include <format>
+@@ -323,11 +324,28 @@ namespace Mdk::Game::Hud
+     void SniperOverlay::DrawNumber(const Screen& screen, int value, Vector2 at)
+     {
+         auto text = std::to_string(Math::Clamp(value, 0, MaxNumber));
++#ifdef MDK_PINEDRA
++        // The scope artwork and camera holes follow the projection. Keep the
++        // readouts centred in their original sockets at the chosen pixel scale.
++        const HudLayout hud(_renderer);
++        auto digitScreen = screen;
++        digitScreen.Left = 0;
++        // The zoom indicator has a 20-pixel-high opening in the source art.
++        // Drop one integer step if the selected glyphs would cover its rim.
++        const auto unit = at == View + ZoomDigits && _digits.Size.Y * hud.Unit > 20.f * screen.Scale
++            ? hud.Pixel : hud.Unit;
++        digitScreen.Scale = unit;
++        const auto half = _digits.Size.Y / 2.f;
++        at.X = MathF::Round((screen.Left + at.X * screen.Scale) / unit);
++        at.Y = MathF::Round((at.Y + half) * screen.Scale / unit - half);
++#else
++        const auto& digitScreen = screen;
++#endif
+         auto x = at.X - DigitWidth / 2.f * static_cast<float>(text.size());
+         for (auto c : text)
+         {
+             auto source = RectangleF(static_cast<float>((c - '0') * DigitWidth), 0.f, static_cast<float>(DigitWidth), _digits.Size.Y);
+-            screen.Part(_digits, source, Vector2(x, at.Y));
++            digitScreen.Part(_digits, source, Vector2(x, at.Y));
+             x += DigitWidth;
+         }
+     }
 diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
-index 9f1838b5962208df679adc573d15a912a21b2141..a928c71445e56268553f4e15827bad17db295ca6 100644
+index 9f1838b5962208df679adc573d15a912a21b2141..b8796e10ada3659d0af942f219b46d253244816b 100644
 --- a/src/game/menu/MenuItems.cpp
 +++ b/src/game/menu/MenuItems.cpp
-@@ -602,9 +602,14 @@ namespace Mdk::Game::Menu
+@@ -602,9 +602,16 @@ namespace Mdk::Game::Menu
          ClearPage();
          _back = back;
          std::vector<std::pair<std::string, Show>> pages{
-+#ifndef MDK_PINEDRA
++#ifdef MDK_PINEDRA
++            {"Video", &MenuItems::ShowDisplay},
++#else
              {"Display", &MenuItems::ShowDisplay}, {"Graphics", &MenuItems::ShowGraphics}, {"3D Stereo", &MenuItems::ShowStereo},
 +#endif
              {"Audio", &MenuItems::ShowAudio}, {"Keyboard & mouse", &MenuItems::ShowControls},
@@ -919,3 +1430,151 @@ index 9f1838b5962208df679adc573d15a912a21b2141..a928c71445e56268553f4e15827bad17
          };
          if (HasTouchPage())
          {
+@@ -650,6 +657,43 @@ namespace Mdk::Game::Menu
+     void MenuItems::ShowDisplay(std::function<void()> back)
+     {
+         ClearPage();
++#ifdef MDK_PINEDRA
++        auto& window = _ui.Window();
++        if (window.ExclusiveModes().size() == 1)
++        {
++            AddDisabled(std::format("CRT: {} (fixed)", window.Desktop().Size().ToString()));
++        }
++        else
++        {
++            AddOption([&window]
++                {
++                    auto size = window.Desktop().Size();
++                    auto aspect = size.Width * 3 == size.Height * 4 ? "4:3" : "16:9";
++                    return std::format("Resolution: {} ({})", size.ToString(), aspect);
++                },
++                [this, &window](int step)
++                {
++                    std::vector<Engine::Platform::Resolution> sizes;
++                    for (auto mode : window.ExclusiveModes())
++                    {
++                        sizes.push_back(mode.Size());
++                    }
++
++                    auto next = Engine::Platform::Resolutions::Step(sizes, window.Desktop().Size(), step);
++                    window.Apply({Fullscreen::Exclusive, {}, next});
++                    _ui.Settings().ExclusiveSize = window.Desktop().Size();
++                });
++        }
++        auto& settings = _ui.Settings();
++        AddOption([&settings] { return std::format("FPS cap: {}", settings.FrameLimit); },
++            [&settings](int) { settings.FrameLimit = settings.FrameLimit == 60 ? 30 : 60; });
++        AddOption([&settings] { return std::format("HUD scale: {}x", settings.HudScale); },
++            [&settings](int) { settings.HudScale = settings.HudScale == 1 ? 2 : 1; });
++        AddOption([&settings] { return std::format("Bilinear: {}", OnOff(settings.Bilinear)); },
++            [&settings](int) { settings.Bilinear = !settings.Bilinear; });
++        AddOption([&settings] { return std::format("Mipmaps: {}", OnOff(settings.Mipmaps)); },
++            [&settings](int) { settings.Mipmaps = !settings.Mipmaps; });
++#else
+         auto& s = _ui.Settings();
+         for (auto item : DisplayMenu::Items(HdTextures::HdMenu::Current()))
+         {
+@@ -706,6 +750,7 @@ namespace Mdk::Game::Menu
+                     break;
+             }
+         }
++#endif
+ 
+         EndPage(back);
+     }
+diff --git a/src/game/menu/Slideshow.cpp b/src/game/menu/Slideshow.cpp
+index aa99a8fb6652e92dbfd7c9db6f239cb6dac14f99..dc0566b84475e851d9d2748e70e5314a01f2c9b1 100644
+--- a/src/game/menu/Slideshow.cpp
++++ b/src/game/menu/Slideshow.cpp
+@@ -14,14 +14,21 @@ namespace Mdk::Game::Menu
+         _last = _video.Still();
+         _running = true;
+         _time = 0.f;
++#ifndef MDK_PINEDRA
+         if (_images.empty())
+         {
+             Load();
+         }
++#endif
+     }
+ 
+     void Slideshow::Update(float delta)
+     {
++#ifdef MDK_PINEDRA
++        // Use the five-second idle delay to decode one slide per frame.
++        // Loading the entire sequence on the last FLC frame stalls the ARM.
++        if (_running && !_loaded) Load();
++#endif
+         if (!_running || _images.empty())
+         {
+             return;
+@@ -73,16 +80,22 @@ namespace Mdk::Game::Menu
+ 
+     void Slideshow::Load()
+     {
+-        for (auto i = 1;; i++)
++        for (auto i = static_cast<int>(_images.size()) + 1;; i++)
+         {
+             auto path = _ui.Data()->PathOf(std::vformat(ImagePath, std::make_format_args(i)));
+             auto gif = File::Exists(path) ? Formats::Gif::Load(path) : nullptr;
+             if (gif == nullptr)
+             {
++#ifdef MDK_PINEDRA
++                _loaded = true;
++#endif
+                 return;
+             }
+ 
+             _images.push_back(gif);
++#ifdef MDK_PINEDRA
++            return;
++#endif
+         }
+     }
+ }
+diff --git a/src/game/menu/Slideshow.h b/src/game/menu/Slideshow.h
+index fff1ae6b0a9bbcd5b7fac2fa31bf95fd9d07f1db..7f9c85a105f89540bbb08528f83fa0c29a3944a1 100644
+--- a/src/game/menu/Slideshow.h
++++ b/src/game/menu/Slideshow.h
+@@ -54,6 +54,9 @@ namespace Mdk::Game::Menu
+         std::optional<VideoPlayer::StillImage> _last;
+         float _time = 0;
+         bool _running = false;
++#ifdef MDK_PINEDRA
++        bool _loaded = false;
++#endif
+         int _image = 0;
+ 
+         float Duration() const;
+diff --git a/src/game/stream/StreamView.cpp b/src/game/stream/StreamView.cpp
+index 4c402d9cc6a6669283287756d3d3de5165d96323..cc4a64a10bbedcb344f62aa962b8d196d505e780 100644
+--- a/src/game/stream/StreamView.cpp
++++ b/src/game/stream/StreamView.cpp
+@@ -5,6 +5,7 @@
+ #include "core/DotNet.h"
+ #include "formats/Dti.h"
+ #include "game/Angles.h"
++#include "game/hud/HudLayout.h"
+ #include "game/kurt/FollowCamera.h"
+ #include "game/mods/CanvasImages.h"
+ 
+@@ -273,8 +274,8 @@ namespace Mdk::Game::Stream
+ 
+     void StreamView::DrawHealth(int health, int blink)
+     {
+-        auto width = _renderer.CanvasWidth();
+-        auto at = Vector2(width - (_panel.Size.X + PanelRight), Renderer::CanvasHeight - (_panel.Size.Y + PanelBottom));
++        const Hud::HudLayout hud(_renderer);
++        auto at = Vector2(hud.Width - (_panel.Size.X + PanelRight), hud.Height - (_panel.Size.Y + PanelBottom));
+         DrawImage(_panel, RectangleF(0.f, 0.f, _panel.Size.X, _panel.Size.Y), RectangleF(at.X, at.Y, _panel.Size.X, _panel.Size.Y));
+         if (health <= LowHealth && blink >= BlinkOn)
+         {
+@@ -295,7 +296,7 @@ namespace Mdk::Game::Stream
+ 
+     void StreamView::DrawImage(const Image& image, RectangleF source, RectangleF target)
+     {
+-        _renderer.DrawImage(image.Texture, _paletteId, image.Size, source, target, Vector4::One());
++        _renderer.DrawImage(image.Texture, _paletteId, image.Size, source, Hud::HudLayout(_renderer).ToCanvas(target), Vector4::One());
+     }
+ 
+     void StreamView::DrawFade(const Fade& fade)

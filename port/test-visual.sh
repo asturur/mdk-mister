@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 socket=${MISTER_SSH_SOCKET:-"$PWD/build/mister.sock"}
 host=${MISTER_HOST:-mister.local}
+mode=${MDK_HDMI_MODE:-800x600}
+case "$mode" in 640x480|720x540|800x600|960x720|640x360|960x540|1280x720) ;; *) exit 2 ;; esac
 mkdir -p build/board
 out=$(mktemp -d "$PWD/build/board/visual.XXXXXX")
 echo "$out"
@@ -15,7 +17,7 @@ for scene in "$@"; do
     seen="${seen:-} $scene"
 done
 hash=$(shasum -a 256 build/game/mdk-mister | cut -d' ' -f1)
-ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 root@"$host" "expected=$hash; set -- $*;"'
+ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 root@"$host" "expected=$hash; export PND_MODE=$mode; set -- $*;"'
     set -eu
     dir=$(mktemp -d /tmp/mdk-gfx.XXXXXX)
     cd "$dir"
@@ -24,7 +26,7 @@ ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 root@"$host" "expected=$ha
     echo "$expected  game" | sha256sum -c - >&2
     chmod +x game
     export LD_LIBRARY_PATH=/media/fat/mdk/lib MDK_DATA_DIR=/media/fat/mdk/game-data
-    export PND_MODE=640x480 PND_MSAA=0 PND_240P=0 PND_VSYNC=1 PND_SPLASH=0 PND_STATS=1
+    export PND_MSAA=0 PND_240P=0 PND_VSYNC=1 PND_SPLASH=0 PND_STATS=1
     scenes="$*"
     for scene in $scenes; do
         test "$(cat /tmp/CORENAME)" = "Pinedra SDK" && ! pidof mdk-mister game depth >/dev/null || { echo "Need idle standalone Pinedra" >&2; exit 1; }
@@ -46,6 +48,7 @@ ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 root@"$host" "expected=$ha
         echo "Capturing $scene" >&2
         timeout 55 ./game --original --stereo=off --fps=60 --wait=$wait --frames="$dir/$scene,10,1" "$@" > "$scene/game.log" 2>&1 || { tail -10 "$scene/game.log" >&2; exit 1; }
         test -s "$scene/frame009.bmp"
+        grep -q "render target $PND_MODE" "$scene/game.log"
     done
     tar -czf - $scenes
 ' < build/game/mdk-mister | tar -xzf - -C "$out"

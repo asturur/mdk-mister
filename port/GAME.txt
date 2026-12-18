@@ -1,20 +1,43 @@
 MDK on MiSTer · development build
 ================================
 
-Extract the package to /media/fat, keeping the mdk, Scripts and _Other
+Extract the package to /media/fat, keeping the mdk and _Other
 folders together. Put your own TRAVERSE, MISC, STREAM and FALL3D folders
 under /media/fat/mdk/game-data. Save games and settings go to mdk/user.
 This package contains no retail data.
 
-Once per boot run MDK_Launcher from Scripts. Then select MDK HDMI or
-MDK CRT from Other. The launcher watches for those shortcuts until the
-next reboot. This installation leaves linux/user-startup.sh unchanged.
+Other contains MDK HDMI and MDK CRT. The MGLs only load the FPGA core.
+To start the ARM game, use /media/fat/mdk/start-game.sh hdmi or
+/media/fat/mdk/start-game.sh crt from an external integration or SSH.
+Each command loads the matching profile if needed. No boot hook,
+background watcher or Scripts entry is installed.
 
-Both modes render the original graphics at 640 x 480 with VSync.
-For HDMI set VSync follows to HDMI in the Pinedra Video OSD. The mode
-requests 60 Hz. MiSTer determines the scaled output size.
+Open Options > Video in the main menu or while paused. Use Left,
+Right or Accept to change a setting. Changes are saved automatically.
+HDMI defaults to 800 x 600 at 60 fps.
 
-CRT requires a compatible display and analog connection. In the core's
+Bilinear smooths 3D textures. Mipmaps reduces distant shimmer by
+selecting a smaller texture level. Both default to Off and work
+independently on HDMI and CRT. HUD and menus stay sharp.
+
+HUD scale is 1x (default) or 2x on both HDMI and CRT. At 2x each
+HUD pixel fills a 2 x 2 block before output scaling. On a 640-wide
+frame the fifth item moves up a row. Long messages and the scope
+zoom number can use 1x to fit. The sights stay aligned with the view.
+
+4:3     640 x 480, 720 x 540, 800 x 600, 960 x 720
+16:9    640 x 360, 960 x 540, 1280 x 720
+
+MiSTer scales the selected size to your HDMI output. Both 540-line
+modes scale 2x at 1080p. Use 60 Hz and set VSync follows to HDMI
+in the core's Video OSD. To override the size for one launch, run
+MDK_HDMI_MODE=960x540 /media/fat/mdk/start-game.sh hdmi
+
+The 30 or 60 fps cap is shared by HDMI and CRT. On a 60 Hz display
+the game waits two refreshes or one per frame. A different refresh
+rate changes the cap proportionally. Heavy scenes may run slower.
+
+CRT keeps a 640 x 480 framebuffer and requires an analog display. In the core's
 Video OSD choose Analog video > 15 kHz, 15 kHz lines > Interlaced,
 15 kHz refresh > 60 Hz, VSync follows > Analog video. Expect about
 60 fields or 30 complete interlaced pairs per second. The CRT shortcut
@@ -25,8 +48,7 @@ Use arrows and Enter to start, Esc to pause. WASD moves, Space jumps,
 Shift runs, Ctrl fires, right mouse toggles the sniper scope. On a
 mapped controller try A to select or jump, Start to pause, left stick
 to move, right stick to aim, RT to fire and LT for sniper. F12 opens
-the MiSTer OSD. The launcher returns to the MiSTer menu on normal exit.
+the MiSTer OSD. Normal exit returns to the MiSTer menu.
 
-Logs are in /tmp/mdk-hdmi.log and /tmp/mdk-crt.log. To stop the launcher
-after exiting MDK run /media/fat/mdk/launcher.sh --stop via SSH.
+Game logs are in /tmp/mdk-hdmi.log and /tmp/mdk-crt.log.
 The card uses Pinedra SDK 0.5.81 with the prebuilt 125 MHz core 1.6.3.

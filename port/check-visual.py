@@ -13,7 +13,8 @@ def check(scene):
     for i in range(10):
         path = scene / f"frame{i:03}.bmp"
         with Image.open(path) as im:
-            if im.size != (640, 480):
+            if im.size not in {(640, 480), (720, 540), (800, 600), (960, 720),
+                               (640, 360), (960, 540), (1280, 720)}:
                 raise ValueError(f"{path} has size {im.size}")
             images.append(np.asarray(im.convert("RGB"), dtype=np.int16))
     frames = np.stack(images)
@@ -25,7 +26,10 @@ def check(scene):
     before, mid, after = frames[:-2], frames[1:-1], frames[2:]
     spike = np.any((np.abs(before - after) <= 8) &
                    (np.abs(mid - before) >= 48) & (np.abs(mid - after) >= 48), axis=3)
-    tiles = spike.reshape(8, 30, 16, 40, 16).sum(axis=(2, 4))
+    # Keep partial tiles at the bottom of 360-, 540- and 600-line frames.
+    height, width = frames.shape[1:3]
+    padded = np.pad(spike, ((0, 0), (0, -height % 16), (0, 0)))
+    tiles = padded.reshape(8, -1, 16, width // 16, 16).sum(axis=(2, 4))
     i, y, x = np.unravel_index(tiles.argmax(), tiles.shape)
     change = np.abs(np.diff(frames.mean(axis=(1, 2, 3))))
     with (scene / "frame.csv").open() as f:
@@ -34,7 +38,7 @@ def check(scene):
     timing = "     n/a     n/a  --"
     if len(times) == 60:
         timing = f"{np.median(times):5.2f} ms  {1000 / np.mean(times):6.2f}  {sum(t > 25 for t in times):2}"
-    print(f"{scene.name:7} {timing}  {change.max():5.2f}  "
+    print(f"{scene.name:7} {width}x{height} {timing}  {change.max():5.2f}  "
           f"{100 * spike.mean(axis=(1, 2)).max():6.2f}%  "
           f"{tiles.max():3}/256  frame{i+1:03} x={16*x:3} y={16*y:3}")
 
@@ -47,6 +51,6 @@ if __name__ == "__main__":
         if not scenes:
             sys.exit(f"No sequences in {root}")
         print(root.name, "  60 intervals before capture, then 10 captured frames")
-        print("scene     median  swaps/s  >25  ΔRGB   spikes   peak tile and location")
+        print("scene   size      median  swaps/s  >25  ΔRGB   spikes   peak tile and location")
         for scene in scenes:
             check(scene)

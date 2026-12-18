@@ -13,11 +13,15 @@
 extern "C" {
 #include "dev.h"
 void capture_current_frame();
+void resize_capture(int width, int height);
 }
 #endif
 
 namespace Mdk::Engine::Platform {
 struct Window::PinedraWindow {
+    WindowSize size{640,480};
+    std::optional<Resolution> pending;
+    bool crt = false;
 #ifdef MDK_CAPTURE
     pnd_dev* device = nullptr;
     ~PinedraWindow() {
@@ -93,19 +97,35 @@ struct Window::PinedraWindow {
 #endif
 };
 
-Window::Window(const std::string& title, int, int, Platform::Visibility visibility)
+Window::Window(const std::string& title, int width, int height, Platform::Visibility visibility)
     : _visibility(visibility), _platform(std::make_unique<PinedraWindow>())
 {
+#ifndef MDK_CPU_BENCH
+    // PND_MODE supplies the default. Only the HDMI profile uses the saved
+    // exclusive size, and an explicit launch override takes precedence.
+    auto& size = _platform->size;
+    _platform->crt = GetEnv("MDK_PROFILE") == "crt";
+    const auto modes = ExclusiveModes();
+    const auto fallback = GetEnv("PND_MODE").value_or("800x600");
+    const bool useSaved = GetEnv("MDK_HDMI_MODE").value_or("").empty();
+    for (auto mode : modes) {
+        if (useSaved && mode.Size() == Resolution{width,height}) {
+            size = {width,height};
+            break;
+        }
+        if (mode.Size().ToString() == fallback) size = {mode.Width,mode.Height};
+    }
+#endif
 #ifdef MDK_CPU_BENCH
-    (void)title;
+    (void)title; (void)width; (void)height;
 #elif defined(MDK_CAPTURE)
     (void)title;
     auto& device = _platform->device;
     device = dev_open(1,0);
     if (!device) throw std::runtime_error("Can't open emulated Pinedra");
     pnd_gl_config cfg{};
-    cfg.width = 640;
-    cfg.height = 480;
+    cfg.width = size.Width;
+    cfg.height = size.Height;
     cfg.framebuffers = 2;
     cfg.discard_on_swap = cfg.fast = 1;
     cfg.vp_scale[0] = cfg.vp_scale[1] = 1;
@@ -116,7 +136,7 @@ Window::Window(const std::string& title, int, int, Platform::Visibility visibili
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0)
         throw std::runtime_error(SDL_GetError());
     _handle = SDL_CreateWindow(title.c_str(),SDL_WINDOWPOS_UNDEFINED,SDL_WINDOWPOS_UNDEFINED,
-                               640,480,SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
+                               size.Width,size.Height,SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
     _platform->context = _handle ? SDL_GL_CreateContext(_handle) : nullptr;
     if (!_platform->context || SDL_GL_SetSwapInterval(1) != 0) {
         std::string reason = SDL_GetError();
@@ -125,6 +145,7 @@ Window::Window(const std::string& title, int, int, Platform::Visibility visibili
         SDL_Quit();
         throw std::runtime_error(reason);
     }
+    SDL_GL_GetDrawableSize(_handle,&size.Width,&size.Height);
     for (int i=0; i<SDL_NumJoysticks(); ++i) _platform->open(i);
     SDL_StartTextInput();
 #endif
@@ -142,15 +163,61 @@ std::string Window::SdlVersion() {
     SDL_GetVersion(&v);
     return std::format("{}.{}.{}", v.major,v.minor,v.patch);
 }
-WindowSize Window::Size() const { return {640,480}; }
-ScreenMode Window::Desktop() const { return {640,480,60.f}; }
+WindowSize Window::Size() const { return _platform->size; }
+ScreenMode Window::Desktop() const {
+    const auto size = _platform->pending.value_or(Resolution{Size().Width,Size().Height});
+    return {size.Width,size.Height,60.f};
+}
 std::vector<Resolution> Window::WindowedSizes() const { return {Desktop().Size()}; }
-std::vector<ScreenMode> Window::ExclusiveModes() const { return {Desktop()}; }
+std::vector<ScreenMode> Window::ExclusiveModes() const {
+    if (_platform->crt) return {{640,480,60.f}};
+    // Group modes by aspect, then increase pixel count within each group.
+    return {{640,480,60.f},{720,540,60.f},{800,600,60.f},{960,720,60.f},
+            {640,360,60.f},{960,540,60.f},{1280,720,60.f}};
+}
 Platform::Fullscreen Window::Fullscreen() const { return Platform::Fullscreen::Exclusive; }
-RectangleF Window::SafeArea() const { return {0,0,640,480}; }
+RectangleF Window::SafeArea() const { return {0,0,float(Size().Width),float(Size().Height)}; }
 float Window::UnitsPerMm() const { return 0; }
 TouchControls* Window::Touch() const { return nullptr; }
-void Window::Apply(const DisplaySetup&) {}
+void Window::Apply(const DisplaySetup& setup) {
+#ifdef MDK_CPU_BENCH
+    (void)setup;
+#else
+    if (!setup.Exclusive || *setup.Exclusive == Desktop().Size()) return;
+    const auto modes = ExclusiveModes();
+    if (std::none_of(modes.begin(), modes.end(), [&](auto mode){ return mode.Size() == *setup.Exclusive; })) return;
+    _platform->pending = setup.Exclusive;
+#endif
+}
+void Window::ApplyPendingSize() {
+#ifndef MDK_CPU_BENCH
+    if (!_platform->pending) return;
+    const auto [w,h] = *_platform->pending;
+    _platform->pending.reset();
+#ifdef MDK_CAPTURE
+    resize_capture(w,h);
+    _platform->size = {w,h};
+#else
+    SDL_SetWindowSize(_handle,w,h);
+    // Pinedra synchronizes a fullscreen resize at event pump or swap. Do it
+    // before drawing to avoid a frame with the new viewport on the old buffer.
+    SDL_PumpEvents();
+    SDL_GL_GetDrawableSize(_handle,&_platform->size.Width,&_platform->size.Height);
+    if (Size().Width != w || Size().Height != h)
+        std::fprintf(stderr,"Could not resize MDK to %dx%d: %s\n",w,h,SDL_GetError());
+#endif
+#endif
+}
+void Window::SetFrameLimit(int fps) {
+#ifdef MDK_CAPTURE
+    // The emulated driver advances on the test clock.
+    (void)fps;
+#else
+    const int interval = fps == 30 ? 2 : 1;
+    if (SDL_GL_GetSwapInterval() != interval && SDL_GL_SetSwapInterval(interval) != 0)
+        std::fprintf(stderr,"Could not set %d fps: %s\n",fps,SDL_GetError());
+#endif
+}
 void Window::TrackHead(HeadTracking) {}
 void Window::ArrangeTouch(const std::map<TouchPart,TouchPlace>&,float) {}
 void Window::SetTyping(Typing) {}
@@ -206,12 +273,14 @@ bool Window::PumpEvents(Input& input) {
 namespace Mdk::Engine::Render {
 Renderer::Renderer(Platform::Window& window, GpuBackend backend) : Renderer(nullptr) {
     _requested = backend;
+#ifndef MDK_CPU_BENCH
+    ResizeTarget(window.Desktop().Size());
+#endif
 #ifdef MDK_CPU_BENCH
     (void)window;
     _gpu.Device = "ARM CPU benchmark";
     _gpu.DriverVersion = "offscreen software replay";
 #elif defined(MDK_CAPTURE)
-    (void)window;
     _present = [this,prev=pnd_gl_stats{}](const auto& capture) mutable {
         if (capture) capture_current_frame();
         pnd_gl_swap();
@@ -225,11 +294,11 @@ Renderer::Renderer(Platform::Window& window, GpuBackend backend) : Renderer(null
         prev = s;
     };
 #else
-    _present = [handle=window.Handle()](const auto& path) {
+    _present = [this,handle=window.Handle()](const auto& path) {
         SDL_GL_SwapWindow(handle);
         if (!path) return;
         // The driver can read the complete depth-tested image after the swap.
-        constexpr int w=640, h=480, stride=w*4;
+        const int w=_targetWidth, h=_targetHeight, stride=w*4;
         std::vector<byte> pixels(stride*h);
         glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
         for (int y=0; y<h/2; ++y)
