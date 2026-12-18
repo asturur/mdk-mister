@@ -29,7 +29,7 @@ For an external integration such as Zaparoo, the on-demand commands are `/media/
 
 Open **Options → Video** from the main menu or while paused. Use Left, Right or Accept to change a setting. MDK saves these choices in `mdk/user/settings.cfg`. The default is 800 × 600 at 60 fps with a 1× HUD.
 
-**Bilinear** smooths the 3D textures by blending adjacent texels. **Mipmaps** reduces shimmer on distant surfaces by choosing a smaller texture level. Both switches default to Off and work independently on HDMI and CRT. Enabling both uses bilinear filtering within the nearest mip level. The HUD, menus and streamed video keep nearest-neighbour sampling.
+**Bilinear** smooths the 3D textures by blending adjacent texels. **Mipmaps** reduces shimmer on distant surfaces by choosing a smaller texture level. Both switches default to Off and work independently on HDMI and CRT. Enabling both uses bilinear filtering within the nearest mip level. Kurt, his muzzle flash, the HUD, menus and streamed video keep nearest-neighbour sampling.
 
 **HUD scale** uses 1× or 2× on both HDMI and CRT. Each original HUD pixel occupies one pixel or a 2 × 2 block in the game framebuffer, before MiSTer's final scaling. At 2× on a 640-pixel-wide frame the fifth inventory item moves up a row to clear the health panel. Long messages can use the small font. Both messages and the scope's zoom number can fall back to 1× to fit. The scope mask, aiming point and camera windows stay aligned with the view. Messages and the freefall skull fade in place of fractional zoom animations.
 
@@ -57,13 +57,24 @@ For ARM tests, install Docker with ARMv7 emulation and put the four retail folde
 ```sh
 bash port/test-game.sh
 bash port/capture-game.sh --level=3 --walk=2 --wait=2
+python3 -B port/test-sprites.py
 ```
 
 The [hardware checks](NOTES.md#visual-checks-on-mister) require the standalone Pinedra core loaded and idle, the installed game data and libraries, and an existing SSH control connection. The scripts default to `MISTER_HOST=mister.local` and `MISTER_SSH_SOCKET=$PWD/build/mister.sock`. Override these for your board. The visual checker uses NumPy and Pillow.
 
 ## Working on the port
 
-The [renderer](port/Renderer.Pinedra.cpp), [SDL2 platform layer](port/Window.Pinedra.cpp) and [ARM build](port/game.cmake) are tracked directly. The upstream checkouts are separate Git repositories. To include edits made under `mdk-sdl/src/`, run `bash scripts/export-mdk.sh` and review `git diff -- patches/mdk-sdl.patch` before committing. The export includes new source files and leaves the upstream staging area untouched.
+The [renderer](port/Renderer.Pinedra.cpp), [SDL2 platform layer](port/Window.Pinedra.cpp) and [ARM build](port/game.cmake) are tracked directly. The two upstream checkouts have their own Git repositories. This repo stores MDK SDL edits in [patches/mdk-sdl.patch](patches/mdk-sdl.patch). A fresh checkout uses `scripts/setup.sh` to apply it to the [pinned MDK revision](scripts/versions.sh).
+
+After editing MDK SDL, run these commands from the port root.
+
+```sh
+bash scripts/export-mdk.sh
+git diff -- patches/mdk-sdl.patch
+bash scripts/export-mdk.sh --check
+```
+
+Commit the reviewed patch alongside the port changes. Export includes new, changed and deleted files under `src/`, `cmake/` and `third_party/`, plus `assets/icon.png` and `LICENSE`. It leaves the upstream staging area untouched. Packaging runs the same check automatically and stops if the local build inputs differ from the pinned source plus patch. You can still iterate with `bash port/build-game.sh` before exporting.
 
 ## Credits and licensing
 

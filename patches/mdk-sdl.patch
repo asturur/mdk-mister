@@ -446,7 +446,7 @@ index 4ac20b88e69e32be88f8feffc705497536b43abe..732c5f119374dc2d0a4a5f9bd888c74e
      {
          auto seed = std::hash<std::string>{}(key.Program);
 diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
-index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a1943b3dd 100644
+index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe477aa8bd 100644
 --- a/src/engine/render/Renderer.h
 +++ b/src/engine/render/Renderer.h
 @@ -9,7 +9,9 @@
@@ -459,7 +459,18 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a
  
  #include <array>
  #include <functional>
-@@ -337,6 +339,13 @@ namespace Mdk::Engine::Render
+@@ -146,6 +148,10 @@ namespace Mdk::Engine::Render
+         Render::Shading Shading = Render::Shading::Original;
+         Render::Blend Blend = Render::Blend::Alpha;
+         int DepthLayer = 0;
++#ifdef MDK_PINEDRA
++        // A bounded sprite drawn in world space with its original texels.
++        bool PixelSprite = false;
++#endif
+ 
+         constexpr Material() = default;
+         constexpr Material(int texture, int palette, Vector4 colour, int frameCount, Render::Pass pass, float rowShift = 0.0f,
+@@ -337,6 +343,13 @@ namespace Mdk::Engine::Render
          };
  
          explicit Renderer(Platform::Window& window, GpuBackend backend = GpuBackend::Auto);
@@ -473,7 +484,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a
          // C#'s Dispose.
          ~Renderer();
          Renderer(const Renderer&) = delete;
-@@ -388,6 +397,10 @@ namespace Mdk::Engine::Render
+@@ -388,6 +401,10 @@ namespace Mdk::Engine::Render
  
          // An 8-bit index texture; frames of animated ones stacked vertically.
          int CreateIndexTexture(int width, int height, std::span<const byte> indices);
@@ -484,7 +495,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a
  
          // New pixels for a texture of the same size (a video's frame, a fading palette).
          void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
-@@ -540,6 +553,30 @@ namespace Mdk::Engine::Render
+@@ -540,6 +557,30 @@ namespace Mdk::Engine::Render
          long long ColourBytes() const;
  
      private:
@@ -515,7 +526,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..18fbcd1ecb847e3e5727e9a864a2d72a
          // ---- Renderer.cs ----
  
          static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-@@ -1251,5 +1288,6 @@ namespace Mdk::Engine::Render
+@@ -1251,5 +1292,6 @@ namespace Mdk::Engine::Render
          SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
  
          void DisposeColours();
@@ -1407,6 +1418,21 @@ index fe577908efac68cd7a34535f3507e9562e0b613c..7074e33c77938ec05ba3eca6a6814f1b
 +            digitScreen.Part(_digits, source, Vector2(x, at.Y));
              x += DigitWidth;
          }
+     }
+diff --git a/src/game/kurt/KurtSprite.cpp b/src/game/kurt/KurtSprite.cpp
+index b75815687362d7961f9b95a48a56b5fe8c296d90..f09999858a20c642d9c0033b5ed8cc806f7582a3 100644
+--- a/src/game/kurt/KurtSprite.cpp
++++ b/src/game/kurt/KurtSprite.cpp
+@@ -179,6 +179,10 @@ namespace Mdk::Game::Kurt
+     Material KurtSprite::MaterialOf(const std::string& name, int frame, const Formats::Texture& image)
+     {
+         Material material(Texture(name, frame, image), _palette, Vector4::One(), 1, Pass::DoubleSided, 0.f, _shading);
++#ifdef MDK_PINEDRA
++        // Kurt and the muzzle flash share this path, including preloaded frames.
++        material.PixelSprite = true;
++#endif
+         _renderer.Prepare(material);
+         return material;
      }
 diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
 index 9f1838b5962208df679adc573d15a912a21b2141..b8796e10ada3659d0af942f219b46d253244816b 100644

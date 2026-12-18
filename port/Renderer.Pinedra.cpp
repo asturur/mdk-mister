@@ -24,7 +24,7 @@ struct DrawItem {
     DepthBand band;
 };
 using Queue = std::vector<DrawItem>;
-using Key = std::tuple<int, int, int, int, bool>; // image, palette, frames, frame, overlay
+using Key = std::tuple<int, int, int, int, bool>; // image, palette, frames, frame, clamp
 
 void checkImage(int w, int h, int channels, std::span<const byte> data)
 {
@@ -193,7 +193,8 @@ struct Renderer::PinedraState {
         if (image.width > 2048 || image.height % frames || image.height / frames > 2048)
             throw ArgumentException("Frame exceeds the GL texture size");
         const bool overlay = m.Pass == Pass::Overlay;
-        const auto key = Key{m.Texture, m.Palette, frames, frame, overlay};
+        const bool clamp = overlay || m.PixelSprite || image.stream;
+        const auto key = Key{m.Texture, m.Palette, frames, frame, clamp};
         auto [it, fresh] = cache.try_emplace(key, 0);
         GLuint& id = it->second;
         if (fresh) glGenTextures(1, &id);
@@ -205,12 +206,13 @@ struct Renderer::PinedraState {
         // A separate texture per used frame keeps repeating UVs inside that frame.
         const int w = image.width, h = image.height / frames;
         auto pixels = image.pixels.data() + size_t(frame) * w * h * image.channels;
-        filter(!overlay && !image.stream);
+        filter(!clamp);
         const bool stream = frames == 1 && image.channels == 1 &&
                             (image.stream || (overlay && w >= 320 && h >= 200));
         // Pinedra resamples repeating NPOT textures on upload, even with
-        // GL_NEAREST. Clamp canvas quads so it pads the original pixels instead.
-        const auto wrap = stream || overlay ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+        // GL_NEAREST. Pad bounded images instead, so transparent black never
+        // mixes into Kurt or the muzzle flash before the alpha test.
+        const auto wrap = clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
         // Menu and fall animations: the driver's clamped BGRA subimage path
@@ -270,9 +272,9 @@ void Renderer::SetTextureFiltering(bool bilinear, bool mipmaps)
     _state->bilinear = bilinear;
     _state->mipmaps = mipmaps;
     // A paused level already has resident textures. Keep its images and change
-    // only the sampler parameters, leaving the independent canvas cache alone.
+    // only the sampler parameters for world textures, including panoramas.
     for (const auto& [key, id] : _state->cache) {
-        if (std::get<4>(key) || _textures.at(std::get<0>(key)).stream) continue;
+        if (std::get<4>(key)) continue; // Clamped sprites, canvas and video stay nearest.
         glBindTexture(GL_TEXTURE_2D, id);
         _state->bound = id;
         _state->filter(true);

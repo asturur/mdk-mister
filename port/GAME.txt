@@ -18,7 +18,8 @@ HDMI defaults to 800 x 600 at 60 fps.
 
 Bilinear smooths 3D textures. Mipmaps reduces distant shimmer by
 selecting a smaller texture level. Both default to Off and work
-independently on HDMI and CRT. HUD and menus stay sharp.
+independently on HDMI and CRT. Kurt, his muzzle flash, the HUD
+and menus stay sharp.
 
 HUD scale is 1x (default) or 2x on both HDMI and CRT. At 2x each
 HUD pixel fills a 2 x 2 block before output scaling. On a 640-wide

@@ -1,6 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
+bash scripts/export-mdk.sh --check
 bash port/build-game.sh
 sdk=$PWD/.tools/pinedra-sdk-0.5.81
 out=$(mktemp -d "$PWD/build/mdk-card.XXXXXX")
