@@ -456,10 +456,10 @@ index 0000000000000000000000000000000000000000..002b9af279ae16c06cd55d332e62702c
 +SOFTWARE.
 diff --git a/ports/mdk/README.md b/ports/mdk/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..69724a68a92b0af8607e280b107a99aa849b3671
+index 0000000000000000000000000000000000000000..03ebebaada97928839e3166feb27bb4c2c3f5f95
 --- /dev/null
 +++ b/ports/mdk/README.md
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,63 @@
 +# MDK
 +
 +Shiny Entertainment's 1997 game through the
@@ -485,10 +485,11 @@ index 0000000000000000000000000000000000000000..69724a68a92b0af8607e280b107a99aa
 +A to select or jump, RT to shoot, LT for sniper and Start to pause.
 +A and B refer to your MiSTer button assignments. In Options → Gamepad, all
 +four face buttons can be bound. Start and Esc cancel the binding prompt.
-+With one physical pad, MDK also checks Linux for L2, R2, L3 and R3. Analog
-+triggers count as pressed past halfway. With several pads or no access to the
-+device, MDK uses the normal MiSTer mapping. Map through R3 in the core OSD
-+if needed. No controller configuration files are changed.
++MDK reads MiSTer player 1 through Pinedra SDL2. Press a button on your
++preferred controller first. If a control is missing, open the MiSTer OSD
++(F12) while MDK runs and choose **Define joystick buttons**. Assign all
++twelve buttons, including L2, R2, L3 and R3 after Start. The triggers
++are digital and appear as LT and RT in the game.
 +
 +## Video
 +
@@ -1890,10 +1891,10 @@ index 0000000000000000000000000000000000000000..6dbbf3d6c187b8b520ccaf496ee8759f
 +     }
 diff --git a/ports/mdk/mdk-platform.patch b/ports/mdk/mdk-platform.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8df5502ca
+index 0000000000000000000000000000000000000000..fa321ed9323c52547064571fcbab01b7aaad6c7f
 --- /dev/null
 +++ b/ports/mdk/mdk-platform.patch
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,556 @@
 +diff --git a/src/engine/platform/Curl.cpp b/src/engine/platform/Curl.cpp
 +index a25253776233e426812e6241b7288461fa98bc05..2ad563836d5d5302e14e0537bf844a1991ed8cf0 100644
 +--- a/src/engine/platform/Curl.cpp
@@ -2106,19 +2107,17 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 +         std::optional<DisplaySetup> _setup;
 +diff --git a/Window.Pinedra.cpp b/Window.Pinedra.cpp
 +new file mode 100644
-+index 0000000..c5fe295
++index 0000000..86a9ba5
 +--- /dev/null
 ++++ b/Window.Pinedra.cpp
-+@@ -0,0 +1,322 @@
++@@ -0,0 +1,252 @@
 ++#include "engine/platform/Window.h"
-++#include "PadExtras.h"
-++#include "engine/platform/GamepadMap.h"
+++#include "PinedraPad.h"
 ++#include "engine/platform/TouchControls.h"
 ++#include "engine/render/Renderer.h"
 ++#include "engine/render/Bmp.h"
 ++#include "pinedra_gl.h"
 ++#include <SDL2/SDL.h>
-++#include <chrono>
 ++#include <cstdio>
 ++#include <cstdlib>
 ++#include <stdexcept>
@@ -2145,78 +2144,10 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 ++    }
 ++#else
 ++    SDL_GLContext context = nullptr;
-++    SDL_GameController* pad = nullptr;
-++    PadExtras extras;
-++    bool misterPad = false;
-++    using Clock = std::chrono::steady_clock;
-++    Clock::time_point last = Clock::now();
-++    std::array<bool, PadButtonCount> held{};
-++    std::array<bool, 4> steered{};
+++    PinedraPad pad;
 ++
 ++    ~PinedraWindow() {
-++        if (pad) SDL_GameControllerClose(pad);
 ++        if (context) SDL_GL_DeleteContext(context);
-++    }
-++
-++    void open(int index) {
-++        if (pad || !SDL_IsGameController(index)) return;
-++        pad = SDL_GameControllerOpen(index);
-++        const char* name = pad ? SDL_GameControllerName(pad) : nullptr;
-++        misterPad = name && std::strcmp(name, "MiSTer gamepad") == 0;
-++    }
-++
-++    void update(Input& input) {
-++        using enum Input::State;
-++        const auto now = Clock::now();
-++        const float dt = std::min(0.1f, std::chrono::duration<float>(now-last).count());
-++        last = now;
-++        if (!pad) return;
-++        const bool attached = SDL_GameControllerGetAttached(pad);
-++        const auto extra = attached && misterPad ? extras.sample() : PadExtras::State{};
-++        const auto axis = [&](SDL_GameControllerAxis a) {
-++            return attached ? SDL_GameControllerGetAxis(pad, a) / 32767.f : 0.f;
-++        };
-++        Vector2 left(axis(SDL_CONTROLLER_AXIS_LEFTX),axis(SDL_CONTROLLER_AXIS_LEFTY));
-++        Vector2 right(axis(SDL_CONTROLLER_AXIS_RIGHTX),axis(SDL_CONTROLLER_AXIS_RIGHTY));
-++        for (auto k : {Key::Forward, Key::Back, Key::StrafeLeft, Key::StrafeRight})
-++            input.SetPad(k, GamepadMap::Walks(left,k) ? Down : Up);
-++        // Combine physical d-pad and stick menu state before reporting transitions.
-++        constexpr SDL_GameControllerButton buttons[] = {
-++            SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X,
-++            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START,
-++            SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK,
-++            SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
-++            SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
-++            SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
-++        static_assert(std::size(buttons) == int(PadButton::LeftTrigger));
-++        for (int i=0; i<int(std::size(buttons)); ++i) {
-++            auto b = static_cast<PadButton>(i);
-++            bool pressed = attached && SDL_GameControllerGetButton(pad,buttons[i]);
-++            // Merge before edge detection so a mapped press is reported only once.
-++            if (b == PadButton::LeftStick) pressed |= extra.l3;
-++            if (b == PadButton::RightStick) pressed |= extra.r3;
-++            if (pressed != held[i]) input.SetPadButton(b,pressed ? Down : Up);
-++            held[i] = pressed;
-++        }
-++        for (auto b : {PadButton::LeftTrigger, PadButton::RightTrigger}) {
-++            const bool leftTrigger = b == PadButton::LeftTrigger;
-++            const bool pressed = axis(leftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > .5f
-++                              || (leftTrigger ? extra.l2 : extra.r2);
-++            if (pressed != held[int(b)]) input.SetPadButton(b,pressed ? Down : Up);
-++            held[int(b)] = pressed;
-++        }
-++        for (int i=0; i<4; ++i) {
-++            const auto key = static_cast<MenuKey>(i);
-++            bool active = GamepadMap::Steers(left,key);
-++            if (active || steered[i])
-++                input.SetPadMenu(key,active || held[int(PadButton::DpadUp)+i] ? Down : Up);
-++            steered[i] = active;
-++        }
-++        input.AddPadLook(GamepadMap::Look(right,dt));
-++        if (!attached) {
-++            SDL_GameControllerClose(pad);
-++            pad = nullptr;
-++        }
 ++    }
 ++#endif
 ++};
@@ -2270,7 +2201,7 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 ++        throw std::runtime_error(reason);
 ++    }
 ++    SDL_GL_GetDrawableSize(_handle,&size.Width,&size.Height);
-++    for (int i=0; i<SDL_NumJoysticks(); ++i) _platform->open(i);
+++    if (SDL_NumJoysticks() > 0) _platform->pad.open(0);
 ++    SDL_StartTextInput();
 ++#endif
 ++}
@@ -2369,7 +2300,7 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 ++    while (SDL_PollEvent(&e)) {
 ++        switch (e.type) {
 ++        case SDL_QUIT: return false;
-++        case SDL_CONTROLLERDEVICEADDED: _platform->open(e.cdevice.which); break;
+++        case SDL_CONTROLLERDEVICEADDED: _platform->pad.open(e.cdevice.which); break;
 ++        case SDL_KEYDOWN: case SDL_KEYUP:
 ++            if (e.key.keysym.scancode != SDL_SCANCODE_F12)
 ++                input.SetKey(e.key.keysym.scancode,e.type == SDL_KEYDOWN ? Input::State::Down : Input::State::Up,
@@ -2387,7 +2318,7 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 ++        case SDL_TEXTINPUT: input.AddText(e.text.text); break;
 ++        }
 ++    }
-++    _platform->update(input);
+++    _platform->pad.update(input);
 ++    input.LockCaps((SDL_GetModState() & KMOD_CAPS) ? Input::Lock::On : Input::Lock::Off);
 ++#endif
 ++    return true;
@@ -2432,133 +2363,91 @@ index 0000000000000000000000000000000000000000..f2a0cd284680c5a2c7f54630b6c898d8
 ++#endif
 ++}
 ++}
-+diff --git a/PadExtras.h b/PadExtras.h
++diff --git a/PinedraPad.h b/PinedraPad.h
 +new file mode 100644
-+index 0000000..ae366fd
++index 0000000..d1e9aa8
 +--- /dev/null
-++++ b/PadExtras.h
-+@@ -0,0 +1,124 @@
+++++ b/PinedraPad.h
++@@ -0,0 +1,82 @@
 ++#pragma once
 ++
-++// Pinedra's default button list ends at Start. Query only the additional
-++// controls on the physical gamepad. MiSTer keeps ownership of the event stream.
+++#include "engine/platform/GamepadMap.h"
+++#include <SDL2/SDL.h>
+++#include <algorithm>
 ++#include <array>
 ++#include <chrono>
-++#include <cstdio>
-++#include <cstring>
-++#include <dirent.h>
-++#include <fcntl.h>
-++#include <linux/input.h>
-++#include <sys/ioctl.h>
-++#include <unistd.h>
 ++
 ++namespace Mdk::Engine::Platform {
-++class PadExtras {
+++class PinedraPad {
+++    SDL_GameController* pad = nullptr;
+++    using Clock = std::chrono::steady_clock;
+++    Clock::time_point last = Clock::now();
+++    std::array<bool, PadButtonCount> held{};
+++    std::array<bool, 4> steered{};
+++
 ++public:
-++    struct State {
-++        bool l2 = false, r2 = false, l3 = false, r3 = false;
-++    };
+++    PinedraPad() = default;
+++    PinedraPad(const PinedraPad&) = delete;
+++    PinedraPad& operator=(const PinedraPad&) = delete;
 ++
-++    PadExtras() = default;
-++    PadExtras(const PadExtras&) = delete;
-++    PadExtras& operator=(const PadExtras&) = delete;
-++    ~PadExtras() { disconnect(); }
+++    ~PinedraPad() {
+++        if (pad) SDL_GameControllerClose(pad);
+++    }
 ++
-++    State sample() {
-++        using Clock = std::chrono::steady_clock;
+++    void open(int index) {
+++        // Pinedra reserves controller 0 for MiSTer player one, even before first use.
+++        if (index == 0 && !pad && SDL_IsGameController(index))
+++            pad = SDL_GameControllerOpen(index);
+++    }
+++
+++    void update(Input& input) {
+++        using enum Input::State;
 ++        const auto now = Clock::now();
-++        if (now >= nextScan) {
-++            nextScan = now + std::chrono::seconds(2);
-++            const int event = singleGamepad();
-++            if (event != current) {
-++                disconnect();
-++                if (event >= 0) connect(event);
-++            }
+++        const float dt = std::min(0.1f, std::chrono::duration<float>(now-last).count());
+++        last = now;
+++        if (!pad) return;
+++        const bool attached = SDL_GameControllerGetAttached(pad);
+++        const auto axis = [&](SDL_GameControllerAxis a) {
+++            return attached ? SDL_GameControllerGetAxis(pad, a) / 32767.f : 0.f;
+++        };
+++        Vector2 left(axis(SDL_CONTROLLER_AXIS_LEFTX),axis(SDL_CONTROLLER_AXIS_LEFTY));
+++        Vector2 right(axis(SDL_CONTROLLER_AXIS_RIGHTX),axis(SDL_CONTROLLER_AXIS_RIGHTY));
+++        for (auto k : {Key::Forward, Key::Back, Key::StrafeLeft, Key::StrafeRight})
+++            input.SetPad(k, GamepadMap::Walks(left,k) ? Down : Up);
+++        // Combine physical d-pad and stick menu state before reporting transitions.
+++        constexpr SDL_GameControllerButton buttons[] = {
+++            SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X,
+++            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START,
+++            SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK,
+++            SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+++            SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+++            SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
+++        static_assert(std::size(buttons) == int(PadButton::LeftTrigger));
+++        for (int i=0; i<int(std::size(buttons)); ++i) {
+++            auto b = static_cast<PadButton>(i);
+++            bool pressed = attached && SDL_GameControllerGetButton(pad,buttons[i]);
+++            if (pressed != held[i]) input.SetPadButton(b,pressed ? Down : Up);
+++            held[i] = pressed;
 ++        }
-++        if (fd < 0) return {};
-++        Keys keys{};
-++        if (ioctl(fd, EVIOCGKEY(sizeof keys), keys.data()) < 0) {
-++            disconnect();
-++            return {};
+++        for (auto b : {PadButton::LeftTrigger, PadButton::RightTrigger}) {
+++            // Pinedra exposes the two mapped digital buttons as SDL trigger axes.
+++            const auto trigger = b == PadButton::LeftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+++            const bool pressed = axis(trigger) > .5f;
+++            if (pressed != held[int(b)]) input.SetPadButton(b,pressed ? Down : Up);
+++            held[int(b)] = pressed;
 ++        }
-++        return {trigger(ABS_Z, key(keys, BTN_TL2)), trigger(ABS_RZ, key(keys, BTN_TR2)),
-++                key(keys, BTN_THUMBL), key(keys, BTN_THUMBR)};
-++    }
-++
-++    bool connected() const { return fd >= 0; }
-++
-++    static bool pulled(const input_absinfo& a, bool digital) {
-++        if (a.minimum < 0 || a.maximum <= a.minimum) return digital;
-++        return a.value > a.minimum + (a.maximum - a.minimum) / 2;
-++    }
-++
-++private:
-++    using Keys = std::array<unsigned char, (KEY_CNT + 7) / 8>;
-++    int fd = -1, current = -1;
-++    bool analog = false;
-++    std::chrono::steady_clock::time_point nextScan{};
-++
-++    static bool key(const Keys& keys, int code) {
-++        return (keys[code / 8] & (1u << (code % 8))) != 0;
-++    }
-++
-++    // Only joystick devices with a hardware parent. A software pad (e.g.
-++    // Zaparoo) has none. With several physical pads we cannot identify
-++    // MiSTer's player one, so keep its normal SDL mapping exclusively.
-++    static int singleGamepad() {
-++        DIR* inputs = opendir("/sys/class/input");
-++        if (!inputs) return -1;
-++        int result = -1;
-++        while (const auto* entry = readdir(inputs)) {
-++            int js;
-++            if (std::sscanf(entry->d_name, "js%d", &js) != 1) continue;
-++            char path[96];
-++            std::snprintf(path, sizeof path, "/sys/class/input/js%d/device", js);
-++            DIR* pad = opendir(path);
-++            if (!pad) continue;
-++            int event = -1;
-++            if (faccessat(dirfd(pad), "device", F_OK, 0) == 0) {
-++                while (const auto* node = readdir(pad))
-++                    if (std::sscanf(node->d_name, "event%d", &event) == 1) break;
-++            }
-++            closedir(pad);
-++            if (event < 0) continue;
-++            if (result >= 0) {
-++                result = -1;
-++                break;
-++            }
-++            result = event;
+++        for (int i=0; i<4; ++i) {
+++            const auto key = static_cast<MenuKey>(i);
+++            bool active = GamepadMap::Steers(left,key);
+++            if (active || steered[i])
+++                input.SetPadMenu(key,active || held[int(PadButton::DpadUp)+i] ? Down : Up);
+++            steered[i] = active;
 ++        }
-++        closedir(inputs);
-++        return result;
-++    }
-++
-++    void connect(int event) {
-++        char path[64];
-++        std::snprintf(path, sizeof path, "/dev/input/event%d", event);
-++        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-++        if (fd < 0) return;
-++        Keys keys{};
-++        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys.data()) < 0 ||
-++            !key(keys, BTN_SOUTH) || !key(keys, BTN_EAST)) {
-++            disconnect();
-++            return;
+++        input.AddPadLook(GamepadMap::Look(right,dt));
+++        if (!attached) {
+++            SDL_GameControllerClose(pad);
+++            pad = nullptr;
 ++        }
-++        // Some pads use Z/RZ for the right stick. Require separate RX/RY.
-++        input_absinfo a{};
-++        analog = ioctl(fd, EVIOCGABS(ABS_RX), &a) == 0 && ioctl(fd, EVIOCGABS(ABS_RY), &a) == 0 &&
-++                 ioctl(fd, EVIOCGABS(ABS_Z), &a) == 0 && ioctl(fd, EVIOCGABS(ABS_RZ), &a) == 0;
-++        current = event;
-++    }
-++
-++    bool trigger(int axis, bool digital) const {
-++        input_absinfo a{};
-++        return analog && ioctl(fd, EVIOCGABS(axis), &a) == 0 ? pulled(a, digital) : digital;
-++    }
-++
-++    void disconnect() {
-++        if (fd >= 0) close(fd);
-++        fd = current = -1;
 ++    }
 ++};
 ++}

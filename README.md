@@ -59,12 +59,11 @@ used to go back. Start or Esc cancels a gamepad assignment. The names A/B/X/Y
 follow the MiSTer mapping, so Cross can appear as B. LT and RT correspond to
 digital L2 and R2 presses.
 
-With one physical gamepad connected, MDK supplements the Pinedra controller
-with read-only Linux snapshots of L2, R2, L3 and R3. On pads with independent
-trigger axes, a half pull counts as a press. MDK leaves controller maps alone.
-If several physical pads are connected or the device is unavailable, the
-normal MiSTer mapping is used. Assign all twelve buttons in the core OSD
-if the extra buttons are missing in that case.
+MDK uses MiSTer player 1 through Pinedra SDL2. Press a button on your preferred
+pad first. If a control is missing, open the MiSTer OSD (F12) while MDK runs,
+choose **Define joystick buttons** and assign all twelve buttons, including
+L2, R2, L3 and R3 after Start. Check both HDMI and CRT profiles if you use
+both. Then choose the game actions in **Options → Gamepad**.
 
 ## Status
 

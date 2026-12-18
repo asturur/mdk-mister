@@ -13,13 +13,10 @@ The installer checks all six missions. Config reads and writes MDK's saved
 resolution, loads the player's picture and offers a music preview from each
 mission. The installer update guard recognises the running game.
 
-MDK uses Pinedra's first SDL2 controller for single-player play. All four face
-buttons can be rebound. Start pauses the game. Start or Esc cancels rebinding.
-
-When exactly one physical gamepad is present, MDK also reads L2, R2, L3 and R3
-through read-only Linux input queries to cover missing MiSTer assignments.
-With multiple physical pads, MDK relies on Pinedra alone. I'd welcome feedback
-on whether to keep this fallback or rely on MiSTer's per-core mapping.
+MDK uses MiSTer player one through Pinedra SDL2 for all gamepad input.
+Players can assign L2, R2, L3 and R3 in the MiSTer core menu, then rebind
+those controls and all four face buttons in MDK. Start pauses the game.
+Start or Esc cancels rebinding.
 
 ## Verification
 
@@ -29,10 +26,10 @@ on whether to keep this fallback or rely on MiSTer's per-core mapping.
   Checked the launcher in an ARMv7 container. Confirmed both data layouts give
   the same 71-file plan and checked artwork decoding and six music entries.
 - Local secret scan and prohibited-file checks passed.
-- The ARM menu test saved simulated B, L2, R2, L3 and R3 assignments and
-  checked that only Start paused among the tested buttons. On MiSTer the
-  reader detected a USB DualShock 4 alongside a virtual pad and read the
-  controls at rest. Physical presses in MDK still need testing.
+- The standalone ARM test used two virtual SDL2 controllers with Pinedra's
+  button layout. All twelve buttons passed and player two could not pause
+  the game. The menu test saved simulated B, L2, R2, L3 and R3 assignments.
+  Physical presses on a mapped gamepad still need testing.
 - Hardware testing is pending. On a DE10-Nano with Pinedra 1.6.3 and driver
   0.5.81 the board restarted before the first frame could be verified.
   The cause is unknown. Keep this PR in draft until the hardware retest.

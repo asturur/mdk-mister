@@ -51,21 +51,21 @@ git -C build/collection diff --full-index --binary d8a1f0b02c242c69385dc9977aae5
 bash scripts/check-collection.sh
 ```
 
-The checker compares the patched engine files and both Pinedra sources against
+The checker compares the patched engine files and the Pinedra sources against
 the standalone port. Run it again whenever the port or the patches change.
 The port's copies of the game sources are GPLv3. New Collection integration
 files follow the repository's MPL 2.0 licensing.
 
 ## Local verification
 
-The controller changes are in [Collection commit 7bac0c0](https://github.com/asturur/collection/commit/7bac0c001467268a294f7d53924c3aa0f044df8e).
-The ARM menu test assigns B, L2, R2, L3 and R3, checks the saved assignments
-and verifies that Start pauses while the rebound face button does not.
-The C++ reader detected one USB DualShock 4 alongside a virtual pad on the
-MiSTer and read the resting state of all four extra controls. Physical press
-and release testing with the game running is still pending.
+[Collection commit 92eba96](https://github.com/asturur/collection/commit/92eba96a2ee1336e861b52b788cbff90da0d2c99)
+uses only MiSTer player one through Pinedra SDL2. The ARM input test opens two
+virtual pads, checks all twelve mapped buttons and verifies that player two
+cannot pause MDK. The menu test saves B, L2, R2, L3 and R3 assignments and
+checks that Start still pauses. Physical button testing with a mapped USB
+DualShock 4 is pending.
 
-- Clean replay produced Collection tree `924904e933f13944a263bc94372fd976662bef0b`.
+- Clean replay produced Collection tree `56d4ec7882fffe1188eb00d92eb48ad92289a7b4`.
   Restoring the backup twice with cached dependencies succeeded and exporting
   the MDK patch reproduced it byte for byte.
 - All 12 Linux host tests passed, including a synthetic mixed-case installation,

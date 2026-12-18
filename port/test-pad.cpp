@@ -1,22 +1,66 @@
-// Exercise the same button edges the Pinedra SDL2 poller sends to the game.
-#include "engine/platform/GamepadMap.h"
-#include "PadExtras.h"
+// Exercise the production SDL2 poller and the game's binding logic.
+#include "PinedraPad.h"
 #include <cstdio>
 
 using namespace Mdk::Engine::Platform;
 #define CHECK(test) do { if (!(test)) { std::fprintf(stderr, "Failed: %s\n", #test); return 1; } } while (0)
 
+static int testMiSTerPad() {
+    // Mirror Pinedra's 12 button ordering, including digital buttons on SDL trigger axes.
+    CHECK(SDL_Init(SDL_INIT_GAMECONTROLLER) == 0);
+    CHECK(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 4, 12, 1) == 0);
+    CHECK(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN, 4, 12, 1) == 1);
+    char guid[33];
+    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(0), guid, sizeof guid);
+    const auto mapping = std::string(guid) + ",MiSTer gamepad,a:b0,b:b1,x:b2,y:b3,"
+        "leftshoulder:b4,rightshoulder:b5,back:b6,start:b7,lefttrigger:b8,righttrigger:b9,"
+        "leftstick:b10,rightstick:b11,leftx:a0,lefty:a1,rightx:a2,righty:a3,";
+    CHECK(SDL_GameControllerAddMapping(mapping.c_str()) >= 0);
+    auto* first = SDL_JoystickOpen(0);
+    auto* second = SDL_JoystickOpen(1);
+    CHECK(first && second);
+    {
+        PinedraPad pad;
+        Input input;
+        pad.open(1);
+        pad.open(0);
+        const auto poll = [&] {
+            input.BeginFrame();
+            SDL_GameControllerUpdate();
+            pad.update(input);
+        };
+        CHECK(SDL_JoystickSetVirtualButton(second, 7, SDL_PRESSED) == 0);
+        poll();
+        CHECK(!input.PausePressed());
+        const PadButton buttons[] = {
+            PadButton::South, PadButton::East, PadButton::West, PadButton::North,
+            PadButton::LeftShoulder, PadButton::RightShoulder, PadButton::Back, PadButton::Start,
+            PadButton::LeftTrigger, PadButton::RightTrigger, PadButton::LeftStick, PadButton::RightStick};
+        for (int i = 0; i < int(std::size(buttons)); ++i) {
+            const bool start = buttons[i] == PadButton::Start;
+            if (!start) CHECK(input.BindPad(Key::Fire, GamepadMap::Name(buttons[i])));
+            CHECK(SDL_JoystickSetVirtualButton(first, i, SDL_PRESSED) == 0);
+            poll();
+            CHECK(input.PausePressed() == start);
+            CHECK(input.WasPressed(Key::Fire) == !start);
+            poll();
+            CHECK(!input.WasPressed(Key::Fire) && !input.PausePressed());
+            CHECK(input.IsDown(Key::Fire) == !start);
+            CHECK(SDL_JoystickSetVirtualButton(first, i, SDL_RELEASED) == 0);
+            poll();
+            CHECK(!input.IsDown(Key::Fire));
+        }
+    }
+    SDL_JoystickClose(second);
+    SDL_JoystickClose(first);
+    SDL_Quit();
+    std::puts("MiSTer SDL2 mapping, all 12 buttons and player isolation passed");
+    return 0;
+}
+
 int main() {
+    CHECK(testMiSTerPad() == 0);
     using enum Input::State;
-    input_absinfo axis{};
-    axis.maximum = 255;
-    axis.value = 127;
-    CHECK(!PadExtras::pulled(axis, false));
-    axis.value = 128;
-    CHECK(PadExtras::pulled(axis, false));
-    axis.minimum = -32768;
-    CHECK(!PadExtras::pulled(axis, false));
-    CHECK(PadExtras::pulled(axis, true));
     Input input;
     // MiSTer B is Cross on a DS4 with the standard MiSTer mapping.
     input.SetPadButton(PadButton::East, Down);

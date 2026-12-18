@@ -54,10 +54,10 @@ L3 or R3. Only Start or Esc cancels the gamepad binding prompt.
 LT and RT are the digital press of L2 and R2. Defaults are LT for sniper,
 RT for fire. Names in the game follow MiSTer's A/B/X/Y mapping.
 
-The game reads the extra controls directly with one physical gamepad.
-Squeeze analog triggers past halfway. With multiple pads MDK uses only
-the MiSTer mapping. If necessary, assign all twelve buttons in the core
-OSD under Define joystick buttons. MDK never changes the controller maps.
+MDK uses MiSTer player 1 through Pinedra. Press your preferred pad first.
+For missing controls, open the MiSTer OSD while MDK is running and choose
+Define joystick buttons. Map all twelve buttons through L2, R2, L3 and R3
+after Start. Check each profile you use (HDMI and CRT).
 F12 opens the MiSTer OSD. Normal exit returns to the MiSTer menu.
 
 Game logs are in /tmp/mdk-hdmi.log and /tmp/mdk-crt.log.

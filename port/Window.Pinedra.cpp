@@ -1,12 +1,10 @@
 #include "engine/platform/Window.h"
-#include "PadExtras.h"
-#include "engine/platform/GamepadMap.h"
+#include "PinedraPad.h"
 #include "engine/platform/TouchControls.h"
 #include "engine/render/Renderer.h"
 #include "engine/render/Bmp.h"
 #include "pinedra_gl.h"
 #include <SDL2/SDL.h>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -33,78 +31,10 @@ struct Window::PinedraWindow {
     }
 #else
     SDL_GLContext context = nullptr;
-    SDL_GameController* pad = nullptr;
-    PadExtras extras;
-    bool misterPad = false;
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point last = Clock::now();
-    std::array<bool, PadButtonCount> held{};
-    std::array<bool, 4> steered{};
+    PinedraPad pad;
 
     ~PinedraWindow() {
-        if (pad) SDL_GameControllerClose(pad);
         if (context) SDL_GL_DeleteContext(context);
-    }
-
-    void open(int index) {
-        if (pad || !SDL_IsGameController(index)) return;
-        pad = SDL_GameControllerOpen(index);
-        const char* name = pad ? SDL_GameControllerName(pad) : nullptr;
-        misterPad = name && std::strcmp(name, "MiSTer gamepad") == 0;
-    }
-
-    void update(Input& input) {
-        using enum Input::State;
-        const auto now = Clock::now();
-        const float dt = std::min(0.1f, std::chrono::duration<float>(now-last).count());
-        last = now;
-        if (!pad) return;
-        const bool attached = SDL_GameControllerGetAttached(pad);
-        const auto extra = attached && misterPad ? extras.sample() : PadExtras::State{};
-        const auto axis = [&](SDL_GameControllerAxis a) {
-            return attached ? SDL_GameControllerGetAxis(pad, a) / 32767.f : 0.f;
-        };
-        Vector2 left(axis(SDL_CONTROLLER_AXIS_LEFTX),axis(SDL_CONTROLLER_AXIS_LEFTY));
-        Vector2 right(axis(SDL_CONTROLLER_AXIS_RIGHTX),axis(SDL_CONTROLLER_AXIS_RIGHTY));
-        for (auto k : {Key::Forward, Key::Back, Key::StrafeLeft, Key::StrafeRight})
-            input.SetPad(k, GamepadMap::Walks(left,k) ? Down : Up);
-        // Combine physical d-pad and stick menu state before reporting transitions.
-        constexpr SDL_GameControllerButton buttons[] = {
-            SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X,
-            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START,
-            SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK,
-            SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
-            SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
-            SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
-        static_assert(std::size(buttons) == int(PadButton::LeftTrigger));
-        for (int i=0; i<int(std::size(buttons)); ++i) {
-            auto b = static_cast<PadButton>(i);
-            bool pressed = attached && SDL_GameControllerGetButton(pad,buttons[i]);
-            // Merge before edge detection so a mapped press is reported only once.
-            if (b == PadButton::LeftStick) pressed |= extra.l3;
-            if (b == PadButton::RightStick) pressed |= extra.r3;
-            if (pressed != held[i]) input.SetPadButton(b,pressed ? Down : Up);
-            held[i] = pressed;
-        }
-        for (auto b : {PadButton::LeftTrigger, PadButton::RightTrigger}) {
-            const bool leftTrigger = b == PadButton::LeftTrigger;
-            const bool pressed = axis(leftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > .5f
-                              || (leftTrigger ? extra.l2 : extra.r2);
-            if (pressed != held[int(b)]) input.SetPadButton(b,pressed ? Down : Up);
-            held[int(b)] = pressed;
-        }
-        for (int i=0; i<4; ++i) {
-            const auto key = static_cast<MenuKey>(i);
-            bool active = GamepadMap::Steers(left,key);
-            if (active || steered[i])
-                input.SetPadMenu(key,active || held[int(PadButton::DpadUp)+i] ? Down : Up);
-            steered[i] = active;
-        }
-        input.AddPadLook(GamepadMap::Look(right,dt));
-        if (!attached) {
-            SDL_GameControllerClose(pad);
-            pad = nullptr;
-        }
     }
 #endif
 };
@@ -158,7 +88,7 @@ Window::Window(const std::string& title, int width, int height, Platform::Visibi
         throw std::runtime_error(reason);
     }
     SDL_GL_GetDrawableSize(_handle,&size.Width,&size.Height);
-    for (int i=0; i<SDL_NumJoysticks(); ++i) _platform->open(i);
+    if (SDL_NumJoysticks() > 0) _platform->pad.open(0);
     SDL_StartTextInput();
 #endif
 }
@@ -257,7 +187,7 @@ bool Window::PumpEvents(Input& input) {
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_QUIT: return false;
-        case SDL_CONTROLLERDEVICEADDED: _platform->open(e.cdevice.which); break;
+        case SDL_CONTROLLERDEVICEADDED: _platform->pad.open(e.cdevice.which); break;
         case SDL_KEYDOWN: case SDL_KEYUP:
             if (e.key.keysym.scancode != SDL_SCANCODE_F12)
                 input.SetKey(e.key.keysym.scancode,e.type == SDL_KEYDOWN ? Input::State::Down : Input::State::Up,
@@ -275,7 +205,7 @@ bool Window::PumpEvents(Input& input) {
         case SDL_TEXTINPUT: input.AddText(e.text.text); break;
         }
     }
-    _platform->update(input);
+    _platform->pad.update(input);
     input.LockCaps((SDL_GetModState() & KMOD_CAPS) ? Input::Lock::On : Input::Lock::Off);
 #endif
     return true;
