@@ -33,3 +33,7 @@ target_link_libraries(mdk-cpu-bench PRIVATE game pinedra-emulated)
 target_compile_definitions(mdk-cpu-bench PRIVATE MDK_CAPTURE MDK_CPU_BENCH)
 target_link_options(mdk-cpu-bench PRIVATE -s)
 set_target_properties(mdk-cpu-bench PROPERTIES SKIP_BUILD_RPATH TRUE)
+
+add_executable(mdk-test-pad EXCLUDE_FROM_ALL test-pad.cpp)
+target_link_libraries(mdk-test-pad PRIVATE game)
+set_target_properties(mdk-test-pad PROPERTIES SKIP_BUILD_RPATH TRUE)

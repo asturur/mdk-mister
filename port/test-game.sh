@@ -22,6 +22,7 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     -v "${MDK_DATA_DIR:-$PWD/game-data}:/data:ro" -w /tmp \
     -e LD_LIBRARY_PATH=/card/mdk/lib -e LD_BIND_NOW=1 -e MDK_DATA_DIR=/data -e MDK_USER_DIR=/tmp/user \
     debian:bullseye-slim sh -ec '
+    /test/mdk-test-pad
     for mode in hdmi crt; do
         /card/mdk/$mode.sh --check > /tmp/profile
         case "$mode" in
@@ -37,10 +38,29 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     export PND_MODE=800x600
     # Keep one settings folder across sessions to exercise the launch profiles.
     video_test() {
-        /test/mdk-capture --hidden --original --mute --screenshot=/tmp/check.bmp "$@" > /tmp/video.log 2>&1 || { tail /tmp/video.log; exit 1; }
+        timeout 60 /test/mdk-capture --hidden --original --mute --screenshot=/tmp/check.bmp "$@" > /tmp/video.log 2>&1 || { tail /tmp/video.log; exit 1; }
         grep -E "^Menu: |render target" /tmp/video.log
         grep -q "unsupported=0 dropped=0 overflow=0" /tmp/video.log
     }
+    # Rebind the DS4 Cross (MiSTer B), sticks, and triggers through the actual menu.
+    # Start cancels the last prompt. Keep these settings separate from the video tests.
+    export MDK_USER_DIR=/tmp/pad-profile
+    mkdir -p "$MDK_USER_DIR"
+    printf "%s\n" pad.Jump=Y pad.Turbo=B pad.Fire=RB pad.Sniper=LB > "$MDK_USER_DIR/settings.cfg"
+    pad_menu=Menu.Down@0.3,Menu.Down@0.4,Menu.Down@0.5,Menu.Accept@0.6
+    jump_row=Menu.Down@0.7,Menu.Down@0.8,Menu.Accept@0.9
+    bind_pad=Pad.B@1,Menu.Down@1.1,Menu.Accept@1.2,Pad.L3@1.3,Menu.Down@1.4,Menu.Accept@1.5,Pad.R3@1.6
+    triggers=Menu.Down@1.7,Menu.Accept@1.8,Pad.RT@1.9,Menu.Down@2,Menu.Accept@2.1,Pad.LT@2.2
+    video_test --menu --options --fps=60 --wait=3 \
+        --press="$pad_menu,$jump_row,$bind_pad,$triggers,Menu.Accept@2.3,Pad.Start@2.4,Pad.B@2.6"
+    for binding in Jump=B Turbo=L3 AlwaysRun=R3 Fire=RT Sniper=LT; do
+        grep -Fxq "pad.$binding" "$MDK_USER_DIR/settings.cfg" || { grep "^pad" "$MDK_USER_DIR/settings.cfg"; exit 1; }
+    done
+    video_test --level=3 --fps=60 --wait=1.6 --press=Pad.B@0.6,Pad.L3@0.8,Pad.R3@1,Pad.LT@1.2,Pad.RT@1.4
+    if grep -q "^Menu: Resume" /tmp/video.log; then exit 1; fi
+    video_test --level=3 --fps=60 --wait=1.6 --press=Pad.Start@0.8,Pad.Start@1.2
+    grep -q "^Menu: Resume" /tmp/video.log
+    export MDK_USER_DIR=/tmp/user
     video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Right@0.6,Menu.Right@0.7,Menu.Right@0.8,Menu.Right@0.9,Menu.Right@1,Menu.Down@1.2,Menu.Accept@1.4,Menu.Down@1.5,Menu.Right@1.6,Menu.Down@1.8,Menu.Right@2,Menu.Down@2.2,Menu.Accept@2.4 --wait=2.7
     grep -Fqx "Menu: Resolution: 800x600 (4:3) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
     for size in 800x600 960x720 640x360 960x540 1280x720 640x480 720x540; do

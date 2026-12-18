@@ -51,6 +51,21 @@ The **30 or 60 fps cap** applies to both profiles. At 60 Hz the game waits two r
 
 For 480i on a compatible CRT, select **Analog video → 15 kHz**, **15 kHz lines → Interlaced**, **15 kHz refresh → 60 Hz** and **VSync follows → Analog video** in the core's Video OSD. This gives about 60 fields per second. The CRT shortcut keeps separate settings. See [installation and controls](port/GAME.txt).
 
+## Controllers
+
+Start (DualShock 4 Options) pauses. A and B accept and go back in menus. All
+four face buttons can be assigned in **Options → Gamepad**, including the one
+used to go back. Start or Esc cancels a gamepad assignment. The names A/B/X/Y
+follow the MiSTer mapping, so Cross can appear as B. LT and RT correspond to
+digital L2 and R2 presses.
+
+With one physical gamepad connected, MDK supplements the Pinedra controller
+with read-only Linux snapshots of L2, R2, L3 and R3. On pads with independent
+trigger axes, a half pull counts as a press. MDK leaves controller maps alone.
+If several physical pads are connected or the device is unavailable, the
+normal MiSTer mapping is used. Assign all twelve buttons in the core OSD
+if the extra buttons are missing in that case.
+
 ## Status
 
 All six openings averaged 59.97 swaps per second in short [800 × 600 board tests](results/hdmi-800x600.txt). Menu and freefall samples included isolated 42 ms and 34 ms intervals. A [640 × 480 hardware test](results/depth-after.txt) for overlapping walls and decals passed at seven distances. Testing continues for z-fighting, flashing and missing textures later in the game. The sky and mirrors use approximate projections. The software renderer is an experimental benchmark.

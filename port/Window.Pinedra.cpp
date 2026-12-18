@@ -1,4 +1,5 @@
 #include "engine/platform/Window.h"
+#include "PadExtras.h"
 #include "engine/platform/GamepadMap.h"
 #include "engine/platform/TouchControls.h"
 #include "engine/render/Renderer.h"
@@ -33,6 +34,8 @@ struct Window::PinedraWindow {
 #else
     SDL_GLContext context = nullptr;
     SDL_GameController* pad = nullptr;
+    PadExtras extras;
+    bool misterPad = false;
     using Clock = std::chrono::steady_clock;
     Clock::time_point last = Clock::now();
     std::array<bool, PadButtonCount> held{};
@@ -44,7 +47,10 @@ struct Window::PinedraWindow {
     }
 
     void open(int index) {
-        if (!pad && SDL_IsGameController(index)) pad = SDL_GameControllerOpen(index);
+        if (pad || !SDL_IsGameController(index)) return;
+        pad = SDL_GameControllerOpen(index);
+        const char* name = pad ? SDL_GameControllerName(pad) : nullptr;
+        misterPad = name && std::strcmp(name, "MiSTer gamepad") == 0;
     }
 
     void update(Input& input) {
@@ -54,6 +60,7 @@ struct Window::PinedraWindow {
         last = now;
         if (!pad) return;
         const bool attached = SDL_GameControllerGetAttached(pad);
+        const auto extra = attached && misterPad ? extras.sample() : PadExtras::State{};
         const auto axis = [&](SDL_GameControllerAxis a) {
             return attached ? SDL_GameControllerGetAxis(pad, a) / 32767.f : 0.f;
         };
@@ -73,11 +80,16 @@ struct Window::PinedraWindow {
         for (int i=0; i<int(std::size(buttons)); ++i) {
             auto b = static_cast<PadButton>(i);
             bool pressed = attached && SDL_GameControllerGetButton(pad,buttons[i]);
+            // Merge before edge detection so a mapped press is reported only once.
+            if (b == PadButton::LeftStick) pressed |= extra.l3;
+            if (b == PadButton::RightStick) pressed |= extra.r3;
             if (pressed != held[i]) input.SetPadButton(b,pressed ? Down : Up);
             held[i] = pressed;
         }
         for (auto b : {PadButton::LeftTrigger, PadButton::RightTrigger}) {
-            bool pressed = axis(b == PadButton::LeftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > .5f;
+            const bool leftTrigger = b == PadButton::LeftTrigger;
+            const bool pressed = axis(leftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > .5f
+                              || (leftTrigger ? extra.l2 : extra.r2);
             if (pressed != held[int(b)]) input.SetPadButton(b,pressed ? Down : Up);
             held[int(b)] = pressed;
         }

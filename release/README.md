@@ -58,7 +58,14 @@ files follow the repository's MPL 2.0 licensing.
 
 ## Local verification
 
-- Clean replay produced Collection tree `e243586599bfa108f50a5eb9fa9dd057f7d0a74b`.
+The controller changes are in [Collection commit 7bac0c0](https://github.com/asturur/collection/commit/7bac0c001467268a294f7d53924c3aa0f044df8e).
+The ARM menu test assigns B, L2, R2, L3 and R3, checks the saved assignments
+and verifies that Start pauses while the rebound face button does not.
+The C++ reader detected one USB DualShock 4 alongside a virtual pad on the
+MiSTer and read the resting state of all four extra controls. Physical press
+and release testing with the game running is still pending.
+
+- Clean replay produced Collection tree `924904e933f13944a263bc94372fd976662bef0b`.
   Restoring the backup twice with cached dependencies succeeded and exporting
   the MDK patch reproduced it byte for byte.
 - All 12 Linux host tests passed, including a synthetic mixed-case installation,

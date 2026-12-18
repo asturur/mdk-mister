@@ -18,7 +18,7 @@ test -x ports/mdk/build.sh && test -x ports/mdk/run.sh
 cp -R "$root/upstream/mdk-sdl" engine
 cp -R engine expected
 (cd expected && git apply --no-index --whitespace=error "$root/patches/mdk-sdl.patch")
-cp "$root"/port/{Renderer,Window}.Pinedra.cpp expected/
+cp "$root"/port/{Renderer,Window}.Pinedra.cpp "$root/port/PadExtras.h" expected/
 for file in "$work"/ports/mdk/*.patch; do
     (cd engine && git apply --no-index --whitespace=error "$file")
 done
