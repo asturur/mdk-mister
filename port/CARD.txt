@@ -32,4 +32,4 @@ Pinedra SDK 0.5.81, core 1.6.3, SDL2 2.30.9. Upstream source
 https://github.com/catallo/pinedra-driver
 https://github.com/catallo/pinedra-gpu
 Engine interface and math
-https://github.com/nautilusbits/mdk-sdl
+https://github.com/asturur/mdk-sdl

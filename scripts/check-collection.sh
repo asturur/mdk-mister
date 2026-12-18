@@ -11,6 +11,8 @@ export GIT_CEILING_DIRECTORIES="$root/build"
 cd "$work"
 git apply --no-index --whitespace=nowarn --include='ports/mdk/*' "$root/release/pinedra-collection.patch"
 grep -Fx "PIN=$MDK_REV" ports/mdk/build.sh
+grep -F "gh repo clone $MDK_REPO " ports/mdk/build.sh | grep -F -- --no-upstream
+grep -Eq "^\+ +\"https://github.com/$MDK_REPO\" }," "$root/release/pinedra-collection.patch"
 for file in ports/mdk/*.sh; do bash -n "$file"; done
 test -x ports/mdk/build.sh && test -x ports/mdk/run.sh
 cp -R "$root/upstream/mdk-sdl" engine

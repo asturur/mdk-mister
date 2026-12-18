@@ -6,7 +6,7 @@ source scripts/versions.sh
 checkout_upstream() {
     local repo=$1 dir=$2 rev=$3
     if [ ! -e "$dir" ]; then
-        gh repo clone "$repo" "$dir" -- --no-checkout
+        gh repo clone "$repo" "$dir" --no-upstream -- --no-checkout
         git -C "$dir" switch --detach "$rev"
     fi
     if [ ! -e "$dir/.git" ] || [ "$(git -C "$dir" rev-parse HEAD)" != "$rev" ]; then
@@ -22,7 +22,7 @@ if [[ ${1:-} == --snapshot && ! -e mdk-sdl ]]; then
     bash scripts/restore-mdk.sh
 fi
 if [[ ! -d mdk-sdl/.git || $(git -C mdk-sdl rev-parse 'HEAD^{tree}') != "$MDK_SNAPSHOT_TREE" ]]; then
-    checkout_upstream nautilusbits/mdk-sdl mdk-sdl "$MDK_REV"
+    checkout_upstream "$MDK_REPO" mdk-sdl "$MDK_REV"
 fi
 checkout_upstream catallo/pinedra-gpu pinedra-gpu "$PINEDRA_REV"
 patch="$PWD/patches/mdk-sdl.patch"

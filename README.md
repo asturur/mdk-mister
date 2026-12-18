@@ -1,6 +1,6 @@
 # MDK on MiSTer FPGA
 
-A playable development port of [MDK SDL](https://github.com/nautilusbits/mdk-sdl) for the MiSTer DE10-Nano. The ARM processor runs the game and sends draw calls to [Pinedra](https://github.com/catallo/pinedra-gpu). HDMI targets 800 × 600 at 60 fps. The CRT profile keeps 640 × 480 for 480i. The prebuilt Pinedra core runs at 125 MHz. Building the game requires no Quartus installation.
+A playable development port of [MDK SDL](https://github.com/asturur/mdk-sdl) for the MiSTer DE10-Nano. The ARM processor runs the game and sends draw calls to [Pinedra](https://github.com/catallo/pinedra-gpu). HDMI targets 800 × 600 at 60 fps. The CRT profile keeps 640 × 480 for 480i. The prebuilt Pinedra core runs at 125 MHz. Building the game requires no Quartus installation.
 
 You need your own MDK game files. This repository contains the port, build scripts and tests. The installer, retail data, SDK binaries and captured game images stay local.
 
@@ -24,7 +24,7 @@ python3 -m pip install --no-deps --only-binary=:all: --target .tools ziglang==0.
 bash port/package-game.sh
 ```
 
-If Zig 0.16.0 is already installed, set `ZIG` to its absolute path and skip the pip command. Setup clones both [pinned revisions](scripts/versions.sh), applies the [MDK patch](patches/mdk-sdl.patch) and verifies the Pinedra SDK 0.5.81 archive against its SHA-256 digest. The output is `build/mdk-mister.zip`.
+If Zig 0.16.0 is already installed, set `ZIG` to its absolute path and skip the pip command. Setup fetches MDK SDL from our [public fork](https://github.com/asturur/mdk-sdl) at the commit tagged `mdk-mister-base-367cc6fc`. It clones both [pinned revisions](scripts/versions.sh), applies the [MDK patch](patches/mdk-sdl.patch) and verifies the Pinedra SDK 0.5.81 archive against its SHA-256 digest. The output is `build/mdk-mister.zip`.
 
 ## Play
 

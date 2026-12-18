@@ -1,7 +1,7 @@
 # MDK SDL source backup
 
 `mdk-sdl/` is a pristine export of the engine and its MiSTer build inputs from
-[nautilusbits/mdk-sdl at 367cc6fc](https://github.com/nautilusbits/mdk-sdl/tree/367cc6fcddf34de3195a0ece71a010deb06820fd).
+[asturur/mdk-sdl at 367cc6fc](https://github.com/asturur/mdk-sdl/tree/367cc6fcddf34de3195a0ece71a010deb06820fd).
 The full commit ID and the Git tree ID of this subset are in [versions.sh](../scripts/versions.sh).
 The upstream licence and third-party notices are preserved. No retail data is needed to restore it.
 
@@ -13,9 +13,9 @@ To recover the working engine without fetching it, start from a clean checkout a
 `bash scripts/restore-mdk.sh`. This verifies the tree, creates a local base commit in
 `mdk-sdl/`, applies the port changes and verifies the result. It refuses to overwrite an
 existing checkout. To also fetch the remaining Pinedra dependencies and SDK use
-`bash scripts/setup.sh --snapshot`. The usual setup still fetches the official sources.
+`bash scripts/setup.sh --snapshot`. The usual setup fetches only our fork for MDK SDL.
 
-To reproduce the snapshot in an empty directory from the official checkout, from the repo root run
+To reproduce the snapshot in an empty directory from the pinned fork checkout, from the repo root run
 
 ```bash
 source scripts/versions.sh
@@ -26,4 +26,4 @@ diff -qr upstream/mdk-sdl "$dest"
 ```
 
 Keep edits in the working checkout and export them to the patch. Only update this directory
-when moving the official pin. Keep it out of the Pinedra Collection contribution.
+when moving the engine pin. Keep it out of the Pinedra Collection contribution.

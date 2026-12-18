@@ -1,9 +1,11 @@
 # Add MDK SDL for Pinedra
 
-This adds Shiny Entertainment's MDK through the upstream MDK SDL engine at
-`367cc6fc`, with the Pinedra renderer and SDL2 platform changes applied during
+This adds Shiny Entertainment's MDK through [our public MDK SDL fork](https://github.com/asturur/mdk-sdl)
+at `367cc6fc`, with the Pinedra renderer and SDL2 platform changes applied during
 the build. Collection uses its existing launcher and shared driver. The game
 data comes from the player's own GOG offline installer or installed copy.
+
+The tile links to the same fork. The recipe clones it with `--no-upstream` and applies the MiSTer patches in this PR.
 
 The installer checks all six missions. Config reads and writes MDK's saved
 resolution, loads the player's picture and offers a music preview from each
