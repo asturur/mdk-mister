@@ -68,6 +68,18 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     printf "bilinear=bad\nmipmaps=invalid\nhud_scale=1.5\nhud_scale=0\nhud_scale=999\n" >> "$MDK_USER_DIR/settings.cfg"
     video_test --menu --options --press=Menu.Accept@0.3 --wait=0.6
     grep -Fqx "Menu: Resolution: 960x540 (16:9) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
+    # Menu missions 1-5 have a briefing. Mission 6 is LEVEL5 on disk and
+    # must start directly, without waiting on a blank page or reusing fall 5.
+    for level in 7 6 3 4 8; do
+        video_test --briefing="$level" --fps=60 --wait=1
+        grep -qx "Statistics: Briefing" /tmp/video.log
+        grep -Eq "^frame=6[0-9] draws=[1-9]" /tmp/video.log
+    done
+    MDK_HDMI_MODE=960x720 video_test --menu --fps=60 --wait=3 \
+        --press=Menu.Down@0.4,Menu.Accept@0.6,Menu.Accept@0.8,Menu.Accept@1,Menu.Accept@1.2,Menu.Accept@1.4,Menu.Up@1.6,Menu.Accept@1.8
+    grep -q "^Menu: .*Level: 6 " /tmp/video.log
+    grep -q "^Level 5: .*arenas" /tmp/video.log
+    if grep -Eq "^Statistics: Briefing|^Fall:" /tmp/video.log; then exit 1; fi
     scenes="menu options fall sniper keep 3 4 5 6 7 8"
     if [ "$TOUR" = 1 ]; then scenes="3 4 5 6 7 8"; fi
     for scene in $scenes; do

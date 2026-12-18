@@ -963,7 +963,7 @@ index 4c5ec9bded163c77ee322c1e79d157ff2836b0d5..35a29027bef2fafedcd64b2a523e1a1e
          Image _space;
          Image _moon;
 diff --git a/src/game/flow/Game.cpp b/src/game/flow/Game.cpp
-index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..3be225aa9299a9821ff0004b0a602113d878dddd 100644
+index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..e4116a5f9672186e0164a3c4873851fdbb47b535 100644
 --- a/src/game/flow/Game.cpp
 +++ b/src/game/flow/Game.cpp
 @@ -153,7 +153,12 @@ namespace Mdk::Game::Flow
@@ -992,6 +992,20 @@ index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..3be225aa9299a9821ff0004b0a602113
              WatchScreen();
              LimitFrame(Since(clock), test ? TestRun::Yes : TestRun::No);
              if (_perf != nullptr)
+@@ -439,6 +450,13 @@ namespace Mdk::Game::Flow
+                 Play();
+                 break;
+             case Event::Briefing:
++                // The final mission (menu 6, LEVEL5) has no map, briefing text
++                // or freefall. Enter it directly as the Gunter stream does.
++                if (_state->Level == GameState::Order.back())
++                {
++                    Play();
++                    break;
++                }
+                 Show([this]() { return std::make_shared<Menu::StatsScreen>(*_ui, *_state, *_saves, Menu::StatsPages::Briefing, std::nullopt); });
+                 break;
+             case Event::Statistics:
 diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
 index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..2ac02a710f0e27fee054c5feed81726693058a97 100644
 --- a/src/game/flow/Settings.cpp

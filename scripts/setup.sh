@@ -14,7 +14,16 @@ checkout_upstream() {
         exit 1
     fi
 }
-checkout_upstream nautilusbits/mdk-sdl mdk-sdl "$MDK_REV"
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --snapshot ) ]]; then
+    echo "Usage: bash scripts/setup.sh [--snapshot]" >&2
+    exit 2
+fi
+if [[ ${1:-} == --snapshot && ! -e mdk-sdl ]]; then
+    bash scripts/restore-mdk.sh
+fi
+if [[ ! -d mdk-sdl/.git || $(git -C mdk-sdl rev-parse 'HEAD^{tree}') != "$MDK_SNAPSHOT_TREE" ]]; then
+    checkout_upstream nautilusbits/mdk-sdl mdk-sdl "$MDK_REV"
+fi
 checkout_upstream catallo/pinedra-gpu pinedra-gpu "$PINEDRA_REV"
 patch="$PWD/patches/mdk-sdl.patch"
 if git -C mdk-sdl apply --reverse --check "$patch" 2>/dev/null; then
