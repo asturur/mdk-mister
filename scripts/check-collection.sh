@@ -1,0 +1,24 @@
+#!/bin/bash
+# Compare the actual Collection patch against our standalone build inputs, offline.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/versions.sh
+root=$PWD
+mkdir -p build
+work=$(mktemp -d "$root/build/check-collection.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+export GIT_CEILING_DIRECTORIES="$root/build"
+cd "$work"
+git apply --no-index --whitespace=nowarn --include='ports/mdk/*' "$root/release/pinedra-collection.patch"
+grep -Fx "PIN=$MDK_REV" ports/mdk/build.sh
+for file in ports/mdk/*.sh; do bash -n "$file"; done
+test -x ports/mdk/build.sh && test -x ports/mdk/run.sh
+cp -R "$root/upstream/mdk-sdl" engine
+cp -R engine expected
+(cd expected && git apply --no-index --whitespace=error "$root/patches/mdk-sdl.patch")
+cp "$root"/port/{Renderer,Window}.Pinedra.cpp expected/
+for file in "$work"/ports/mdk/*.patch; do
+    (cd engine && git apply --no-index --whitespace=error "$file")
+done
+diff -qr expected engine
+echo "Collection and standalone builds use identical patched MDK sources"

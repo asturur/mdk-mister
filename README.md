@@ -4,6 +4,13 @@ A playable development port of [MDK SDL](https://github.com/nautilusbits/mdk-sdl
 
 You need your own MDK game files. This repository contains the port, build scripts and tests. The installer, retail data, SDK binaries and captured game images stay local.
 
+## Release preparation
+
+The [Collection contribution](release/README.md) includes the pinned source recipe,
+launcher, installer and tests. The [source backup](upstream/README.md) can recreate
+the patched MDK engine if the official checkout becomes unavailable. Run
+`bash scripts/check-collection.sh` to compare the two sets of engine sources offline.
+
 ## Build
 
 Use a macOS or Linux machine with Bash, Git, GitHub CLI, CMake 3.22+, Ninja, Python 3, pip, shasum, tar, zip and unzip. The tested cross-compiler is Zig 0.16.0.

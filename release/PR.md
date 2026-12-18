@@ -1,0 +1,29 @@
+# Add MDK SDL for Pinedra
+
+This adds Shiny Entertainment's MDK through the upstream MDK SDL engine at
+`367cc6fc`, with the Pinedra renderer and SDL2 platform changes applied during
+the build. Collection uses its existing launcher and shared driver. The game
+data comes from the player's own GOG offline installer or installed copy.
+
+The installer checks all six missions. Config reads and writes MDK's saved
+resolution, loads the player's picture and offers a music preview from each
+mission. The installer update guard recognises the running game.
+
+## Verification
+
+- All 12 host tests passed, including a mixed-case MDK install, incomplete
+  mission data and a saved-resolution round trip.
+- Built the ARM title with runtime 0.5.81 and linked the ARM Config executable.
+  Checked the launcher in an ARMv7 container. Confirmed both data layouts give
+  the same 71-file plan and checked artwork decoding and six music entries.
+- Local secret scan and prohibited-file checks passed.
+- Hardware testing is pending. On a DE10-Nano with Pinedra 1.6.3 and driver
+  0.5.81 the board restarted before the first frame could be verified.
+  The cause is unknown. Keep this PR in draft until the hardware retest.
+
+## Remaining checks
+
+- [ ] Install and launch from Collection, return to the menu and resume.
+- [ ] Check the sixth mission from New Game, HDMI resolution and cap changes,
+      controller input, saves, music playback and 480i on CRT.
+- [ ] Report the tested build and Pinedra versions, pass CI and obtain maintainer review.
