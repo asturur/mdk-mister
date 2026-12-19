@@ -2,7 +2,7 @@
 
 The **0.1.0** release candidate is under review in [Collection PR #102](https://github.com/pinedra-collection/collection/pull/102).
 The [contribution](pinedra-collection.patch) is a consolidated Git diff against
-[pinedra-collection/collection at d8a1f0b](https://github.com/pinedra-collection/collection/tree/d8a1f0b02c242c69385dc9977aae5687927f2e98).
+[pinedra-collection/collection at dfb70e5](https://github.com/pinedra-collection/collection/tree/dfb70e501289f6ad147c528a38f97f7a67e88361).
 It follows the [contribution guide](https://github.com/pinedra-collection/collection/blob/main/CONTRIBUTING.md).
 Keep this backup repository separate from the Collection pull request.
 
@@ -28,7 +28,7 @@ From the backup repository root, use a fresh destination for the clone.
 ```bash
 bash scripts/check-collection.sh
 gh repo clone pinedra-collection/collection build/collection-review
-git -C build/collection-review switch -c codex/mdk d8a1f0b02c242c69385dc9977aae5687927f2e98
+git -C build/collection-review switch -c codex/mdk dfb70e501289f6ad147c528a38f97f7a67e88361
 git -C build/collection-review apply --index --whitespace=nowarn "$PWD/release/pinedra-collection.patch"
 cd build/collection-review
 git diff --cached --check
@@ -47,7 +47,7 @@ To refresh this backup after committing changes to the Collection branch, run fr
 the backup root
 
 ```bash
-git -C build/collection diff --full-index --binary d8a1f0b02c242c69385dc9977aae5687927f2e98 HEAD > release/pinedra-collection.patch
+git -C build/collection diff --full-index --binary dfb70e501289f6ad147c528a38f97f7a67e88361 HEAD > release/pinedra-collection.patch
 bash scripts/check-collection.sh
 ```
 
@@ -66,12 +66,12 @@ checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
 - Replaying the patch against the pinned base reproduced the tree at
-  Collection commit `11fa870` (`43668cc3a36e8d92075feec6c29a57fb8a91d483`).
+  Collection commit `3dc300b` (`5ffe95f67df8ca5ef28669a53488432e12cea19c`).
 - Both MiSTer builds exclude the desktop HD generator and HTTP clients.
   The Collection build and standalone package tests scan the executable for
   libcurl, the upscaler and download commands. The offline ARM capture runner
   opened the menu and all six missions with the player's installed files.
-- All 12 Linux host tests passed, including a synthetic mixed-case installation,
+- All 13 Linux host tests passed, including GOG language selection, a mixed-case installation,
   a missing file in mission six, a CRLF settings round trip and the missing
   resolution key cases for both insertion and launcher fallback.
 - On the standalone Pinedra SDK core 1.6.3 at 125 MHz with driver 0.5.81,

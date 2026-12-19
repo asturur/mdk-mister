@@ -35,7 +35,7 @@ index 5365d52ae0bf2591dfe004344408a3dd26f424e1..fc020613035d72575df3f9cd3747875f
  #include "overlay/art_recipes.inc"
  #endif
 diff --git a/ports/config/config.c b/ports/config/config.c
-index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702a9d1889c 100644
+index 14e9e0002e8369e0249f6fe6149672807c1d6342..e66a2ec909ee2b31d5059349e4ab943c5ad7ffc9 100644
 --- a/ports/config/config.c
 +++ b/ports/config/config.c
 @@ -221,6 +221,8 @@ static const game GAMES[] = {
@@ -47,7 +47,7 @@ index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702
  #ifdef PND_OVERLAY
  #include "overlay/config_games.inc"
  #endif
-@@ -3093,6 +3095,10 @@ static int res_ok(int g, int k)
+@@ -3136,6 +3138,10 @@ static int res_ok(int g, int k)
       * 960 x 720 and 1280 x 720 */
      if (!strcmp(GAMES[g].id, "tyrian"))
          return !strcmp(RES[k], "640x480") || !strcmp(RES[k], "960x720") || !strcmp(RES[k], "1280x720");
@@ -58,7 +58,7 @@ index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702
  #ifdef PND_OVERLAY
  #include "overlay/config_res_ok.inc"
  #endif
-@@ -3146,7 +3152,7 @@ static void size_scan(int g)
+@@ -3189,7 +3195,7 @@ static void size_scan(int g)
   * Textures, a switch for every game that is not 16 bits anyway */
  static int set_own(int g)
  {
@@ -67,7 +67,7 @@ index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702
      const char *id = GAMES[g].id;
      if (!strcmp(id, "q3") || !strcmp(id, "teamarena"))
          return SET_DL;
-@@ -3750,7 +3756,9 @@ static int size_set(int g, int n, int p240)
+@@ -3793,7 +3799,9 @@ static int size_set(int g, int n, int p240)
      char d[1024];
      game_dir(g, d, sizeof d);
      int rw = w, rh = h;
@@ -78,7 +78,7 @@ index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702
      int r = z->game ? gamecfg_write(d, GAMES[g].id, gs[g].data, rw, rh) : 0;
      if (r < 0)
          return 0;
-@@ -3769,6 +3777,8 @@ static void area_games(void)
+@@ -3812,6 +3820,8 @@ static void area_games(void)
  {
      for (int g = 0; g < NGAMES; g++) {
          gsize *z = &gsz[g];
@@ -87,13 +87,14 @@ index 241734a9e855a02df05ff39c08f03269512cdec3..382885f2a37d1baea31318ac94624702
          int rw = z->w, rh = z->h;
          pnd_area_window(&rw, &rh, area_pct());
          if (z->game != 1 || (rw == z->rw && rh == z->rh))
-@@ -7246,6 +7256,10 @@ static const struct { const char *id, *text; } DESCS[] = {
+@@ -7349,6 +7359,11 @@ static const struct { const char *id, *text; } DESCS[] = {
      { "tyrian", "Eclipse Software's 1995 vertical shooter: between levels its pilot buys and upgrades the ship, "
                  "with a story, a shop and dozens of weapons. Get the game downloads the freeware Tyrian 2.1. The game "
                  "runs at 35 frames a second, so a Frame rate of 70 fps scrolls smoothest if your screen takes it." },
 +    { "mdk", "Shiny Entertainment's 1997 third-person shooter. Guide Kurt Hectic through six minecrawlers "
-+             "with a ribbon parachute and a helmet-mounted sniper rifle. MDK SDL plays your original game "
-+             "files with Pinedra graphics. Options > Video controls resolution, frame limit and filtering. "
++             "with a ribbon parachute and a helmet-mounted sniper rifle. "
++             "Ported to Mister by Andrea Bogazzi using Pinedra GPU. "
++             "Set resolution, FPS cap and filtering in Options > Video. "
 +             "https://github.com/asturur/mdk-sdl" },
  #ifdef PND_OVERLAY
  #include "overlay/config_descs.inc"
@@ -184,10 +185,10 @@ index 5f6767546b7ed5a9c8fe5cde55a3f3a866ecb0a4..0c2a38d580dd94a7072d8016a65c518b
      if (!buf)
          return -1;
 diff --git a/ports/config/install.c b/ports/config/install.c
-index 1aae3e4225fe584140ed383daa1a87cd4494ee14..b50b46143edb747404643549bf237c5adf248f8e 100644
+index 9328a3e393c3c2609272d7d586a9aaf17c72da30..a61266748b10097ee83faee3e7dc8164e06381b0 100644
 --- a/ports/config/install.c
 +++ b/ports/config/install.c
-@@ -306,6 +306,30 @@ static const rule TY[] = {
+@@ -324,6 +324,30 @@ static const rule TY[] = {
  #define GOG_TR "setup_tomb_raider_1_20180105_(17652).exe"
  #define GOG_HH "setup_heretic_plus_hexen_4790-v2_(64bit)_(86300).exe"
  #define GOG_DUKE "setup_duke_nukem_3d_1.5_(28044).exe"
@@ -218,7 +219,7 @@ index 1aae3e4225fe584140ed383daa1a87cd4494ee14..b50b46143edb747404643549bf237c5a
  #ifdef PND_OVERLAY
  #include "overlay/install_rules.inc"
  #endif
-@@ -368,6 +392,8 @@ static const game_rules GAMES[] = {
+@@ -386,6 +410,8 @@ static const game_rules GAMES[] = {
        "game's folder Homeworld1Classic/Data"),
      G("tyrian", TY, 0, "Tyrian 2.1 is freeware: Get the game downloads it. Tyrian 2000 (GOG) works too.",
        "the folder with tyrian1.lvl (the freeware's tyrian21, or Tyrian 2000's)"),
@@ -227,7 +228,7 @@ index 1aae3e4225fe584140ed383daa1a87cd4494ee14..b50b46143edb747404643549bf237c5a
  #ifdef PND_OVERLAY
  #include "overlay/install_games.inc"
  #endif
-@@ -792,7 +818,8 @@ static void scan_game(const char *root, const game_rules *g, const char *dir, in
+@@ -864,7 +890,8 @@ static void scan_game(const char *root, const game_rules *g, const char *dir, in
      char inst[PATHLEN], gdir[PATHLEN];
      snprintf(inst, sizeof inst, "%s/install", root);
      game_path(gdir, sizeof gdir, root, dir);
@@ -237,7 +238,7 @@ index 1aae3e4225fe584140ed383daa1a87cd4494ee14..b50b46143edb747404643549bf237c5a
      for (int k = 0; k < g->n; k++) {
          const rule *r = &g->r[k];
          char ddir[PATHLEN];
-@@ -1486,6 +1513,7 @@ int install_size_mb(const char *game_id)
+@@ -1619,6 +1646,7 @@ int install_size_mb(const char *game_id)
          { "duke3d", 50 }, { "doom", 20 }, { "doom2", 20 }, { "plutonia", 25 },
          { "tnt", 25 }, { "hexen", 25 }, { "deathkings", 10 }, { "heretic", 20 }, { "cavestory", 6 }, { "tyrian", 12 },
          { "abuse", 170 }, { "homeworld", 320 },
@@ -395,7 +396,7 @@ index 0000000000000000000000000000000000000000..d7a0633541e165884bcf25eba23965b5
 +    return 0;
 +}
 diff --git a/ports/config/tests/run.sh b/ports/config/tests/run.sh
-index a845d2f675e19a7beb130e7834c9f3e3ff3971d6..f0eb70bd8e245cffe8cea9c1e24c1de6e51d5cda 100644
+index e645a087aea2e92f0a6d3a744c94f54070eefe4c..55e9f2e7af69766605e325c2045fabbae765f374 100644
 --- a/ports/config/tests/run.sh
 +++ b/ports/config/tests/run.sh
 @@ -32,6 +32,7 @@ run addons_test bash tests/addons_test.sh
@@ -403,23 +404,23 @@ index a845d2f675e19a7beb130e7834c9f3e3ff3971d6..f0eb70bd8e245cffe8cea9c1e24c1de6
  run openlara_install bash tests/openlara_install.sh
  run homeworld_install bash tests/homeworld_install.sh
 +run mdk_install bash tests/mdk_install.sh
+ run gog_language bash tests/gog_language.sh
  if [ -z "${STB:-}" ]; then
      pin=$(sed -n 's/^STB=\([0-9a-f]*\).*/\1/p' build.sh)
-     git clone -q https://github.com/nothings/stb.git "$T/stb" && git -C "$T/stb" checkout -q "$pin" && STB=$T/stb
 diff --git a/ports/launcher/cores.txt b/ports/launcher/cores.txt
-index cc1bd75965f71b65c68cc128b58b4f6a7198a9ee..8c4054ae0d19dafef59743b09cf977748d80519d 100644
+index ef1594710f6a353ea3003835ed4da77e545d895b..bcdd960c8be629a36f4a8580c6df0e0530115123 100644
 --- a/ports/launcher/cores.txt
 +++ b/ports/launcher/cores.txt
-@@ -34,3 +34,4 @@ p_Abuse|abuse|run
+@@ -36,3 +36,4 @@ p_Abuse|abuse|run
  p_Tyrian|tyrian|run
  p_Voodoo Lights|voodoo-lights|run
  p_Homeworld|homeworld|run
 +p_MDK|mdk|run
 diff --git a/ports/launcher/pinedrad.sh b/ports/launcher/pinedrad.sh
-index 70d9869c268d00436c89fe02f0ede768b1cb7a04..8ddba33c15d0f0e00a58d030c80cd2c237474e41 100644
+index 207927b9863a04b67feaf3de6234bafde30eba2a..53236ec903e32500cbc5ccd263e1b37699cdc844 100644
 --- a/ports/launcher/pinedrad.sh
 +++ b/ports/launcher/pinedrad.sh
-@@ -795,7 +795,7 @@ up() { local u; read -r u _ < /proc/uptime; echo "$u"; }
+@@ -821,7 +821,7 @@ up() { local u; read -r u _ < /proc/uptime; echo "$u"; }
  since() { awk -v a="$1" -v b="$(up)" 'BEGIN { printf "%.1f", b - a }'; }
  keeps_bit() { case "$(stat -f -c %t "$PND" 2> /dev/null)" in 2011bab0 | 4d44) return 1 ;; esac; return 0; }
  if keeps_bit; then
