@@ -6,6 +6,10 @@ echo "$out"
 unzip -q build/mdk-mister.zip -d "$out"
 cmp "$out/mdk/core/PinedraMDK.rbf" ".tools/pinedra-sdk-0.5.81/core/Pinedra SDK.rbf"
 cmp "$out/mdk/mdk-mister" build/game/mdk-mister
+if LC_ALL=C grep -aEq "libcurl|curl_easy_|Real-ESRGAN|download-test|upscale-textures|upscaler_url" "$out/mdk/mdk-mister"; then
+    echo "Unexpected desktop download code in MDK" >&2
+    exit 1
+fi
 test ! -e "$out/mdk/game-data"
 test ! -e "$out/Scripts"
 test ! -e "$out/mdk/launcher.sh"

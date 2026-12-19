@@ -438,10 +438,10 @@ index 0000000000000000000000000000000000000000..8376db4f68bb65cb3bf17871daf161a9
 +*.patch text eol=lf whitespace=-blank-at-eol
 diff --git a/ports/mdk/CMakeLists.txt b/ports/mdk/CMakeLists.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c08f363d4f074e83a3390bca736b9e360b895b6
+index 0000000000000000000000000000000000000000..2f2558d0382837d3751d558ddc272342ee5cb63d
 --- /dev/null
 +++ b/ports/mdk/CMakeLists.txt
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +cmake_minimum_required(VERSION 3.22)
 +project(MDK LANGUAGES C CXX)
 +set(mdk "${CMAKE_CURRENT_SOURCE_DIR}/mdk-sdl")
@@ -456,6 +456,9 @@ index 0000000000000000000000000000000000000000..3c08f363d4f074e83a3390bca736b9e3
 +    -P "${mdk}/cmake/Embed.cmake" DEPENDS "${icon}" "${mdk}/cmake/Embed.cmake" VERBATIM)
 +file(GLOB_RECURSE sources "${mdk}/src/core/*.cpp" "${mdk}/src/formats/*.cpp"
 +    "${mdk}/src/engine/*.cpp" "${mdk}/src/game/*.cpp" "${mdk}/src/app/*.cpp")
++# No runtime HTTP backends or desktop HD texture generator on MiSTer.
++list(FILTER sources EXCLUDE REGEX "/engine/(platform/(Curl|WinHttp|HttpDownload)[.]cpp|upscale/)")
++list(FILTER sources EXCLUDE REGEX "/game/hd_textures/(HdGenerator|HdJob|HdManifest|UpscaleImages)[.]cpp$")
 +list(FILTER sources EXCLUDE REGEX "/(Renderer[^/]*|AppIcon|Gamepads|HeadTracker|Window)\\.cpp$")
 +add_executable(mdk ${sources} Embedded.cpp "${mdk}/Renderer.Pinedra.cpp" "${mdk}/Window.Pinedra.cpp")
 +target_compile_features(mdk PRIVATE cxx_std_20)
@@ -494,10 +497,10 @@ index 0000000000000000000000000000000000000000..002b9af279ae16c06cd55d332e62702c
 +SOFTWARE.
 diff --git a/ports/mdk/README.md b/ports/mdk/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..03ebebaada97928839e3166feb27bb4c2c3f5f95
+index 0000000000000000000000000000000000000000..9165cca193954f6d92c0b9ba8d8336661a421bb1
 --- /dev/null
 +++ b/ports/mdk/README.md
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +# MDK
 +
 +Shiny Entertainment's 1997 game through the
@@ -516,6 +519,8 @@ index 0000000000000000000000000000000000000000..03ebebaada97928839e3166feb27bb4c
 +The default data folder is `/media/fat/games/pinedra/mdk/`. Saves and settings
 +live in its `user/` directory, including when you move the data to another drive.
 +The port contains no retail data.
++The MiSTer build omits the desktop HD texture generator and its HTTP clients.
++The game runs offline.
 +
 +Arrows and Enter navigate the menus. Esc pauses. WASD moves, Space jumps,
 +Shift runs, Ctrl fires and the right mouse button switches to the sniper scope.
@@ -585,10 +590,10 @@ index 0000000000000000000000000000000000000000..3304db6c38ccb259c5952d7c07cae329
 +set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex_a9")
 diff --git a/ports/mdk/build.sh b/ports/mdk/build.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..782195b5438e5c4054b867363bf68f5c1ccfd612
+index 0000000000000000000000000000000000000000..225a28794a2c7980f0397f806f3ed79085b89775
 --- /dev/null
 +++ b/ports/mdk/build.sh
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,66 @@
 +#!/bin/bash
 +# MDK SDL for the Collection runtime. Only the player's data is needed on the card.
 +set -euo pipefail
@@ -639,6 +644,11 @@ index 0000000000000000000000000000000000000000..782195b5438e5c4054b867363bf68f5c
 +    cmake -S . -B obj -DCMAKE_TOOLCHAIN_FILE="$PWD/armhf.cmake" -DCMAKE_BUILD_TYPE=Release
 +    cmake --build obj -j "$JOBS"
 +    arm-linux-gnueabihf-readelf -d obj/mdk | grep NEEDED
++    # libcurl was loaded at runtime, so the ELF dependency list alone cannot catch it.
++    if LC_ALL=C grep -aEq "libcurl|curl_easy_|Real-ESRGAN|download-test|upscale-textures|upscaler_url" obj/mdk; then
++        echo "Unexpected desktop download code in MDK" >&2
++        exit 1
++    fi
 +'
 +O=$W/mdk-mister
 +mkdir -p "$O"
@@ -1125,10 +1135,80 @@ index 0000000000000000000000000000000000000000..5719bf810b0a2804c94eff067d4f3e0b
 +         Image _moon;
 diff --git a/ports/mdk/mdk-game.patch b/ports/mdk/mdk-game.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b960e3d9b
+index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc4817966e06
 --- /dev/null
 +++ b/ports/mdk/mdk-game.patch
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,726 @@
++diff --git a/src/app/Program.cpp b/src/app/Program.cpp
++index eff07dfbb3bca06dc29d82581e2b77c354ca71d4..7452fc1cf9a6c3b6eb538152c3338da81bb5dc14 100644
++--- a/src/app/Program.cpp
+++++ b/src/app/Program.cpp
++@@ -90,7 +90,9 @@
++ #include "game/flow/CommandLine.h"
++ #include "game/flow/EnumNames.h"
++ #include "game/flow/Game.h"
+++#ifndef MDK_PINEDRA
++ #include "game/hd_textures/HdGenerator.h"
+++#endif
++ 
++ using namespace Mdk;
++ using namespace Mdk::Game;
++@@ -116,10 +118,15 @@ Usage: mdk-sdl [options]
++   --mute                  no sound
++   --mod=a,b               only these mods on, for this run
++   --export-assets=dir     write the textures, images and models for modding, then quit
++-  --upscale-textures[=3,7] make the HD textures, then quit
+++)"
+++#ifndef MDK_PINEDRA
+++R"(  --upscale-textures[=3,7] make the HD textures, then quit
++                           (--hd-model=general|anime, --hd-scale=2|4)
++-  --help, -h              this text)";
+++)"
+++#endif
+++R"(  --help, -h              this text)";
++ 
+++#ifndef MDK_PINEDRA
++     std::vector<int> ParseInts(const std::string& text)
++     {
++         std::vector<int> values;
++@@ -130,6 +137,7 @@ Usage: mdk-sdl [options]
++ 
++         return values;
++     }
+++#endif
++ }
++ 
++ // SDL's main isn't used (SDL_MAIN_HANDLED): as the C# program, a plain console entry point.
++@@ -152,11 +160,13 @@ int main(int argc, char** argv)
++         return 0;
++     }
++ 
+++#ifndef MDK_PINEDRA
++     // Before the data: CI runs it without the game.
++     if (auto downloadUrl = get("download-test"))
++     {
++         return Flow::Game::DownloadTest(*downloadUrl);
++     }
+++#endif
++ 
++     auto data = Formats::MdkData::Find();
++     if (data == nullptr)
++@@ -165,6 +175,7 @@ int main(int argc, char** argv)
++         return 1;
++     }
++ 
+++#ifndef MDK_PINEDRA
++     if (auto upscale = get("upscale-textures"))
++     {
++         const auto& defaults = HdTextures::HdOptions::Default();
++@@ -196,6 +207,7 @@ int main(int argc, char** argv)
++ 
++         return Flow::Game::UpscaleTextures(data, HdTextures::HdOptions{levels, model, scale});
++     }
+++#endif
++ 
++     if (auto exportTo = get("export-assets"))
++     {
 +diff --git a/src/game/Viewer.cpp b/src/game/Viewer.cpp
 +index 64e0bff3e003746c5f46f470f584bd10a698f63b..dd36ac7a285ba033f0d48631c3d8171b8a5b5140 100644
 +--- a/src/game/Viewer.cpp
@@ -1190,10 +1270,47 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 + 
 +     std::string TechInfo::Display(const ScreenInfo& screen)
 +diff --git a/src/game/flow/Game.cpp b/src/game/flow/Game.cpp
-+index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..e4116a5f9672186e0164a3c4873851fdbb47b535 100644
++index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..41828ca943779c37893ff017841bd225b40f0f5f 100644
 +--- a/src/game/flow/Game.cpp
 ++++ b/src/game/flow/Game.cpp
-+@@ -153,7 +153,12 @@ namespace Mdk::Game::Flow
++@@ -15,7 +15,9 @@
++ #include "engine/audio/AudioDevice.h"
++ #include "engine/diagnostics/LogWriter.h"
++ #include "engine/diagnostics/Profiler.h"
+++#ifndef MDK_PINEDRA
++ #include "engine/platform/HttpDownload.h"
+++#endif
++ #include "engine/render/GpuBackend.h"
++ #include "formats/BetaDemo.h"
++ #include "formats/MdkData.h"
++@@ -30,8 +32,10 @@
++ #include "game/flow/LevelFlow.h"
++ #include "game/flow/LoadProgress.h"
++ #include "game/flow/UserFolders.h"
+++#ifndef MDK_PINEDRA
++ #include "game/hd_textures/HdGenerator.h"
++ #include "game/hd_textures/HdMenu.h"
+++#endif
++ #include "game/hud/TouchView.h"
++ #include "game/menu/EndMovie.h"
++ #include "game/menu/LoadingScreen.h"
++@@ -58,6 +62,7 @@ namespace Mdk::Game::Flow
++             return std::chrono::duration_cast<TimeSpan>(Clock::now() - start);
++         }
++ 
+++#ifndef MDK_PINEDRA
++         // Path.GetTempFileName: a new empty file of a unique name in the temp folder.
++         std::string TempFileName()
++         {
++@@ -78,6 +83,7 @@ namespace Mdk::Game::Flow
++ 
++             throw IOException("No temporary file name left");
++         }
+++#endif
++     }
++ 
++     Engine::Render::GpuBackend Game::Backend(const std::optional<std::string>& name, const Settings& settings)
++@@ -153,7 +159,12 @@ namespace Mdk::Game::Flow
 +         _settings = std::make_unique<Settings>(Settings::Load(Settings::PathIn(folder)));
 +         auto& settings = *_settings;
 +         auto visibility = _options.Display == Display::Hidden ? Visibility::Hidden : Visibility::Shown;
@@ -1206,7 +1323,21 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         _window = std::make_unique<Engine::Platform::Window>("MDK", size.Width, size.Height, visibility);
 +         _renderer = std::make_unique<Engine::Render::Renderer>(*_window, Backend(_options.Gpu, settings));
 +         if (_options.HiddenSize.has_value())
-+@@ -326,6 +331,12 @@ namespace Mdk::Game::Flow
++@@ -206,11 +217,13 @@ namespace Mdk::Game::Flow
++         }
++ 
++         settings.Apply(*_audio, *_window, *_renderer, _input);
+++#ifndef MDK_PINEDRA
++         // Older builds' HD textures become the HD textures mod.
++         if (auto moved = HdTextures::HdGenerator::Migrate(folder); moved > 0)
++         {
++             Console::WriteLine(std::format("HD textures: {} images moved into mods/{}", moved, HdTextures::HdGenerator::ModFolder));
++         }
+++#endif
++ 
++         _ui = std::make_shared<Menu::Ui>(data, *_window, *_renderer, *_audio, _input, settings, folder);
++         _ui->Import = _options.Import;
++@@ -326,6 +339,12 @@ namespace Mdk::Game::Flow
 +             }
 + 
 +             _ui->Dev->Profiler.EndFrame();
@@ -1219,7 +1350,7 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +             WatchScreen();
 +             LimitFrame(Since(clock), test ? TestRun::Yes : TestRun::No);
 +             if (_perf != nullptr)
-+@@ -439,6 +450,13 @@ namespace Mdk::Game::Flow
++@@ -439,6 +458,13 @@ namespace Mdk::Game::Flow
 +                 Play();
 +                 break;
 +             case Event::Briefing:
@@ -1233,11 +1364,68 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +                 Show([this]() { return std::make_shared<Menu::StatsScreen>(*_ui, *_state, *_saves, Menu::StatsPages::Briefing, std::nullopt); });
 +                 break;
 +             case Event::Statistics:
++@@ -588,6 +614,7 @@ namespace Mdk::Game::Flow
++         return 0;
++     }
++ 
+++#ifndef MDK_PINEDRA
++     int Game::DownloadTest(const std::string& url)
++     {
++         auto path = TempFileName();
++@@ -658,6 +685,7 @@ namespace Mdk::Game::Flow
++         Console::WriteLine(std::format("HD textures: {}", result));
++         return 0;
++     }
+++#endif
++ 
++     void Game::UseOnly(const std::vector<std::string>& mods)
++     {
++diff --git a/src/game/flow/Game.h b/src/game/flow/Game.h
++index 007401600c4e9ec59654483ff684eff1e26ad322..c189b81c64a76be83fd9b855a76a925b62e1d555 100644
++--- a/src/game/flow/Game.h
+++++ b/src/game/flow/Game.h
++@@ -144,6 +144,7 @@ namespace Mdk::Game::Flow
++         // --export-assets: the game's textures, 2D images and models for modding (AssetExport).
++         static int ExportAssets(const std::shared_ptr<Formats::MdkData>& data, const std::string& folder);
++ 
+++#ifndef MDK_PINEDRA
++         // --download-test: fetches a URL through the OS's HTTP library, prints its size and
++         // SHA-256 (CI proves the native download works on each platform).
++         static int DownloadTest(const std::string& url);
++@@ -151,6 +152,7 @@ namespace Mdk::Game::Flow
++         // Makes the HD textures in the user folder without a window (--upscale-textures),
++         // printing the progress; returns the exit code.
++         static int UpscaleTextures(const std::shared_ptr<Formats::MdkData>& data, const HdTextures::HdOptions& options);
+++#endif
++ 
++     private:
++         // Where older builds kept settings and saves, under the local data folder.
++@@ -165,8 +167,10 @@ namespace Mdk::Game::Flow
++         static constexpr int SoakSteps = 6;
++         // The overlay's line between screens (the loading screen).
++         static constexpr const char* Loading = "loading";
+++#ifndef MDK_PINEDRA
++         // How often --upscale-textures prints its progress (ms).
++         static constexpr int UpscalePoll = 1000;
+++#endif
++ 
++         enum class TestRun { No, Yes };
++ 
 +diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
-+index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..2ac02a710f0e27fee054c5feed81726693058a97 100644
++index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..65f19f9dac3ad1ea8f415215aeab45b6c3e26f3c 100644
 +--- a/src/game/flow/Settings.cpp
 ++++ b/src/game/flow/Settings.cpp
-+@@ -161,6 +161,11 @@ namespace Mdk::Game::Flow
++@@ -8,7 +8,9 @@
++ #include "core/Files.h"
++ #include "engine/audio/AudioDevice.h"
++ #include "game/flow/EnumNames.h"
+++#ifndef MDK_PINEDRA
++ #include "game/hd_textures/HdGenerator.h"
+++#endif
++ 
++ namespace Mdk::Game::Flow
++ {
++@@ -161,6 +163,11 @@ namespace Mdk::Game::Flow
 +             std::format("render_scale={}", RenderScale),
 +             std::format("vsync={}", EnumNames::Name(VSync, Names::VSync)),
 +             std::format("frame_limit={}", FrameLimit),
@@ -1249,7 +1437,18 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +             std::format("gpu_backend={}", EnumNames::Name(Backend, Names::GpuBackend)),
 +             std::format("gamma={}", Str::FromFloat(Gamma)),
 +             std::format("difficulty={}", EnumNames::Name(Difficulty, Names::Difficulty)),
-+@@ -320,6 +325,14 @@ namespace Mdk::Game::Flow
++@@ -171,8 +178,10 @@ namespace Mdk::Game::Flow
++             std::format("stereo_separation={}", Str::FromFloat(StereoSeparation)),
++             std::format("stereo_convergence={}", Str::FromFloat(StereoConvergence)),
++             std::format("head_tracking={}", EnumNames::Name(HeadTracking, Names::HeadTracking)),
+++#ifndef MDK_PINEDRA
++             std::format("upscaler_url={}", UpscalerUrl),
++             std::format("upscaler_sha256={}", UpscalerSha256),
+++#endif
++         };
++         for (const auto& [key, control] : Bindings)
++         {
++@@ -320,6 +329,14 @@ namespace Mdk::Game::Flow
 +         {
 +             FrameLimit = Str::TryParseInt(value, number) && Contains(Engine::Platform::FrameLimiter::Limits, number) ? number : FrameLimit;
 +         }
@@ -1264,7 +1463,23 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         else if (name == "gpu_backend")
 +         {
 +             TryParseDefined(value, Names::GpuBackend, Backend);
-+@@ -400,7 +413,13 @@ namespace Mdk::Game::Flow
++@@ -364,6 +381,7 @@ namespace Mdk::Game::Flow
++         {
++             TryParseDefined(value, Names::HeadTracking, HeadTracking);
++         }
+++#ifndef MDK_PINEDRA
++         else if (name == "upscaler_url")
++         {
++             UpscalerUrl = value;
++@@ -377,6 +395,7 @@ namespace Mdk::Game::Flow
++         {
++             Mods.emplace(HdTextures::HdGenerator::ModFolder, value == "Hd" ? Game::Mods::ModState::On : Game::Mods::ModState::Off);
++         }
+++#endif
++     }
++ 
++     int Settings::Volume(const std::string& value, int fallback)
++@@ -400,7 +419,13 @@ namespace Mdk::Game::Flow
 +         audio.SetBusGain(Engine::Audio::Bus::Music, Gain(MusicVolume));
 +         audio.SetBusGain(Engine::Audio::Bus::Effects, Gain(EffectsVolume));
 +         audio.MusicFilter = MusicFilter ? Engine::Audio::Filter::On : Engine::Audio::Filter::Off;
@@ -1279,10 +1494,20 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         renderer.SetVSync(VSync);
 +         renderer.Gamma = Gamma;
 +diff --git a/src/game/flow/Settings.h b/src/game/flow/Settings.h
-+index 615f173ce8741a07c4f349333faef6ed0abe77d5..fc9ffb701e7385831a6765df82b0c34d6fd5d60e 100644
++index 615f173ce8741a07c4f349333faef6ed0abe77d5..a24f8572c7a054faad12de3736cf58c4d2e9f031 100644
 +--- a/src/game/flow/Settings.h
 ++++ b/src/game/flow/Settings.h
-+@@ -80,8 +80,16 @@ namespace Mdk::Game::Flow
++@@ -16,7 +16,9 @@
++ #include "engine/platform/Window.h"
++ #include "engine/render/GpuBackend.h"
++ #include "engine/render/Renderer.h"
+++#ifndef MDK_PINEDRA
++ #include "engine/upscale/UpscalerSource.h"
+++#endif
++ #include "game/kurt/Inventory.h"
++ #include "game/mods/ModCatalog.h"
++ 
++@@ -80,8 +82,16 @@ namespace Mdk::Game::Flow
 +         int RenderScale = Engine::Render::Renderer::FullScale;
 + #endif
 +         Engine::Render::VSync VSync = Engine::Render::VSync::On;
@@ -1299,6 +1524,22 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         // SDL_GPU's driver, from the next start.
 +         Engine::Render::GpuBackend Backend = Engine::Render::GpuBackend::Auto;
 +         // The display's gamma (Renderer.Gamma): above 1 brighter.
++@@ -111,6 +121,7 @@ namespace Mdk::Game::Flow
++         Dictionary<Engine::Platform::Key, std::string> PadBindings;
++         // Mods by folder; those not listed are on (ModCatalog).
++         std::map<std::string, Game::Mods::ModState, Game::Mods::FolderLess> Mods;
+++#ifndef MDK_PINEDRA
++         // The HD textures' upscaler archive and its SHA-256; empty: the platform's default.
++         std::string UpscalerUrl;
++         std::string UpscalerSha256;
++@@ -119,6 +130,7 @@ namespace Mdk::Game::Flow
++         {
++             return Engine::Upscale::UpscalerSource::Of(UpscalerUrl, UpscalerSha256);
++         }
+++#endif
++ 
++         Game::Mods::ModState StateOf(const std::string& mod) const;
++ 
 +diff --git a/src/game/flow/TestPresses.cpp b/src/game/flow/TestPresses.cpp
 +index baa79674bec659888f3aefbe8de4fd5bc7427213..56a388ff7cd66ebf232ca4e64cd72699fefc21ec 100644
 +--- a/src/game/flow/TestPresses.cpp
@@ -1330,10 +1571,36 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +             {
 +                 Engine::Platform::MenuKey menuKey{};
 +diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
-+index 9f1838b5962208df679adc573d15a912a21b2141..bd5b53d214b6276de5d59d04a6e70929aa34394d 100644
++index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d447facfa81 100644
 +--- a/src/game/menu/MenuItems.cpp
 ++++ b/src/game/menu/MenuItems.cpp
-+@@ -148,6 +148,10 @@ namespace Mdk::Game::Menu
++@@ -13,8 +13,10 @@
++ #include "formats/MdkData.h"
++ #include "formats/Sni.h"
++ #include "game/dev_tools/DevSession.h"
+++#ifndef MDK_PINEDRA
++ #include "game/hd_textures/HdGenerator.h"
++ #include "game/hd_textures/HdJob.h"
+++#endif
++ #include "game/hd_textures/HdMenu.h"
++ #include "game/hud/FontView.h"
++ #include "game/hud/TouchView.h"
++@@ -135,6 +137,7 @@ namespace Mdk::Game::Menu
++ 
++     void MenuItems::ClearPage()
++     {
+++#ifndef MDK_PINEDRA
++         // Leaving the progress page stops the HD textures.
++         if (_job != nullptr)
++         {
++@@ -142,12 +145,17 @@ namespace Mdk::Game::Menu
++         }
++ 
++         _job = nullptr;
+++#endif
++         _touchPage = nullptr;
++         _back = nullptr;
++         Alignment = Align::Centre;
 +         FirstRow = 0;
 +         _entries.clear();
 +         _selected = -1;
@@ -1344,7 +1611,17 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         _waiting = std::nullopt;
 +         _repeat = 0.f;
 +         _scrollRow = 0;
-+@@ -602,9 +606,16 @@ namespace Mdk::Game::Menu
++@@ -219,7 +227,9 @@ namespace Mdk::Game::Menu
++ 
++     void MenuItems::Update(float delta)
++     {
+++#ifndef MDK_PINEDRA
++         ShowJob();
+++#endif
++         Layout();
++         if (Visible)
++         {
++@@ -602,9 +612,16 @@ namespace Mdk::Game::Menu
 +         ClearPage();
 +         _back = back;
 +         std::vector<std::pair<std::string, Show>> pages{
@@ -1362,7 +1639,7 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         };
 +         if (HasTouchPage())
 +         {
-+@@ -650,6 +661,43 @@ namespace Mdk::Game::Menu
++@@ -650,6 +667,43 @@ namespace Mdk::Game::Menu
 +     void MenuItems::ShowDisplay(std::function<void()> back)
 +     {
 +         ClearPage();
@@ -1406,7 +1683,7 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         auto& s = _ui.Settings();
 +         for (auto item : DisplayMenu::Items(HdTextures::HdMenu::Current()))
 +         {
-+@@ -706,6 +754,7 @@ namespace Mdk::Game::Menu
++@@ -706,6 +760,7 @@ namespace Mdk::Game::Menu
 +                     break;
 +             }
 +         }
@@ -1414,7 +1691,23 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 + 
 +         EndPage(back);
 +     }
-+@@ -978,6 +1027,7 @@ namespace Mdk::Game::Menu
++@@ -864,6 +919,7 @@ namespace Mdk::Game::Menu
++         return value >= Engine::Render::StereoModes::MaxConvergence ? "far" : Str::FromFloatTrim(value, 1);
++     }
++ 
+++#ifndef MDK_PINEDRA
++     void MenuItems::ShowMods(std::function<void()> back)
++     {
++         ClearPage();
++@@ -933,6 +989,7 @@ namespace Mdk::Game::Menu
++         _jobLine->Text = _job->Progress->Describe();
++         _jobBack->Text = _job->Progress->Finished() ? "Back" : "Cancel";
++     }
+++#endif
++ 
++     void MenuItems::ShowControls(std::function<void()> back)
++     {
++@@ -978,6 +1035,7 @@ namespace Mdk::Game::Menu
 +         for (const auto& [key, name] : Flow::Settings::PadActions())
 +         {
 +             auto entry = std::make_shared<Entry>(PadBindingText(key, name), Kind::Item, nullptr, nullptr);
@@ -1422,7 +1715,7 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +             std::weak_ptr<Entry> weak = entry;
 +             entry->Press = [this, weak, key, name]
 +             {
-+@@ -985,7 +1035,9 @@ namespace Mdk::Game::Menu
++@@ -985,7 +1043,9 @@ namespace Mdk::Game::Menu
 +                 _waiting = key;
 +                 _waitingDevice = Device::Gamepad;
 +                 _waitingEntry = self;
@@ -1433,7 +1726,7 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +                 self->Text = std::format("{}: press a button...", name);
 +             };
 +             Add(entry);
-+@@ -1092,20 +1144,35 @@ namespace Mdk::Game::Menu
++@@ -1092,20 +1152,35 @@ namespace Mdk::Game::Menu
 +     void MenuItems::WaitForButton(Engine::Platform::Input& input, Key key)
 +     {
 +         auto button = input.LastPadControl();
@@ -1475,6 +1768,39 @@ index 0000000000000000000000000000000000000000..7d60772c9eb8721a70d9c7dba0f7b38b
 +         _waiting = std::nullopt;
 +     }
 + 
++diff --git a/src/game/menu/MenuItems.h b/src/game/menu/MenuItems.h
++index 65a8873bc89adee45fbcf0203f397b849cf6157f..d8bf0f9ed78c254841658f1473506c5ab243b281 100644
++--- a/src/game/menu/MenuItems.h
+++++ b/src/game/menu/MenuItems.h
++@@ -239,10 +239,12 @@ namespace Mdk::Game::Menu
++         bool _armed = false;
++         // The time to the next step of an option whose Left/Right is held.
++         float _repeat = 0;
+++#ifndef MDK_PINEDRA
++         // The HD textures being made, and the page's lines that follow it.
++         std::shared_ptr<HdTextures::HdJob> _job;
++         std::shared_ptr<Entry> _jobLine;
++         std::shared_ptr<Entry> _jobBack;
+++#endif
++         // The touch layout editor while it's the page, and its drawing (made once).
++         std::shared_ptr<TouchLayoutPage> _touchPage;
++         std::shared_ptr<Hud::TouchView> _touchView;
++@@ -341,6 +343,7 @@ namespace Mdk::Game::Menu
++         // The convergence distance ("far" at the most: parallel rays).
++         static std::string ConvergenceText(float value);
++ 
+++#ifndef MDK_PINEDRA
++         // The mods found (ModCatalog), each switched on or off; the enhanced look takes them from
++         // the next level (2D images at once). Then the HD textures' maker (desktop: Android never
++         // makes them) and, on Android, the import of the MDK folder again.
++@@ -352,6 +355,7 @@ namespace Mdk::Game::Menu
++ 
++         // The progress line, and "Back" once the job is over.
++         void ShowJob();
+++#endif
++ 
++         // The Touch page: a touch screen's, or the desktop's with --touch-layout (tests).
++         bool HasTouchPage() const;
 +diff --git a/src/game/menu/Slideshow.cpp b/src/game/menu/Slideshow.cpp
 +index aa99a8fb6652e92dbfd7c9db6f239cb6dac14f99..dc0566b84475e851d9d2748e70e5314a01f2c9b1 100644
 +--- a/src/game/menu/Slideshow.cpp
@@ -1929,28 +2255,10 @@ index 0000000000000000000000000000000000000000..6dbbf3d6c187b8b520ccaf496ee8759f
 +     }
 diff --git a/ports/mdk/mdk-platform.patch b/ports/mdk/mdk-platform.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa321ed9323c52547064571fcbab01b7aaad6c7f
+index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e638f02c7
 --- /dev/null
 +++ b/ports/mdk/mdk-platform.patch
-@@ -0,0 +1,556 @@
-+diff --git a/src/engine/platform/Curl.cpp b/src/engine/platform/Curl.cpp
-+index a25253776233e426812e6241b7288461fa98bc05..2ad563836d5d5302e14e0537bf844a1991ed8cf0 100644
-+--- a/src/engine/platform/Curl.cpp
-++++ b/src/engine/platform/Curl.cpp
-+@@ -6,7 +6,13 @@
-+ #include <format>
-+ #include <span>
-+ 
-++#ifdef MDK_PINEDRA
-++#include <SDL2/SDL_loadso.h>
-++using SDL_SharedObject = void;
-++using SDL_FunctionPointer = void*;
-++#else
-+ #include <SDL3/SDL_loadso.h>
-++#endif
-+ 
-+ #include "core/DotNet.h"
-+ #include "engine/platform/HttpDownload.h"
+@@ -0,0 +1,538 @@
 +diff --git a/src/engine/platform/Display.cpp b/src/engine/platform/Display.cpp
 +index 8b588c8c9027dfbe23e59ef14cdf3a93174e259b..9b26ae13da31285b7a552223f2d554b7f20ef7e4 100644
 +--- a/src/engine/platform/Display.cpp

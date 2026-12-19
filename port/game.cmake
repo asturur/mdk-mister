@@ -9,6 +9,9 @@ add_custom_command(OUTPUT Embedded.cpp COMMAND ${CMAKE_COMMAND}
     -P "${mdk}/cmake/Embed.cmake" DEPENDS "${icon}" "${mdk}/cmake/Embed.cmake" VERBATIM)
 file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${mdk}/src/core/*.cpp" "${mdk}/src/formats/*.cpp"
     "${mdk}/src/engine/*.cpp" "${mdk}/src/game/*.cpp" "${mdk}/src/app/*.cpp")
+# No runtime HTTP backends or desktop HD texture generator on MiSTer.
+list(FILTER sources EXCLUDE REGEX "/engine/(platform/(Curl|WinHttp|HttpDownload)[.]cpp|upscale/)")
+list(FILTER sources EXCLUDE REGEX "/game/hd_textures/(HdGenerator|HdJob|HdManifest|UpscaleImages)[.]cpp$")
 list(FILTER sources EXCLUDE REGEX "/(Renderer[^/]*|AppIcon|Gamepads|HeadTracker|Window|Numerics|DepthPull)\\.cpp$")
 list(REMOVE_ITEM sources "${mdk}/src/engine/render/View.cpp")
 add_library(game STATIC ${sources} Embedded.cpp)

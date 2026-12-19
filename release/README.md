@@ -66,8 +66,11 @@ checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
 - Replaying the patch against the pinned base reproduced the tree at
-  [Collection commit 0450d89](https://github.com/asturur/collection/commit/0450d8959dbd3e8c7c2699fb638e991e6277a5a9)
-  (`59c1aa7e2b4cba06d67e49d01f1025952c2ca1f1`).
+  Collection commit `fdf74a1` (`5738e6fe91f9f115d8573f97ec08f915d87b355f`).
+- Both MiSTer builds exclude the desktop HD generator and HTTP clients.
+  The Collection build and standalone package tests scan the executable for
+  libcurl, the upscaler and download commands. The offline ARM capture runner
+  opened the menu and all six missions with the player's installed files.
 - All 12 Linux host tests passed, including a synthetic mixed-case installation,
   a missing file in mission six, a CRLF settings round trip and the missing
   resolution key cases for both insertion and launcher fallback.
