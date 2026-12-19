@@ -16,6 +16,10 @@ Open Options > Video in the main menu or while paused. Use Left,
 Right or Accept to change a setting. Changes are saved automatically.
 HDMI defaults to 800 x 600 at 60 fps.
 
+MSAA smooths polygon edges. It defaults to 2x on a fresh install.
+Switch it on or off while playing. Older settings may have it off.
+Off (driver) means the launcher disabled multisampling for this run.
+
 Bilinear smooths 3D textures. Mipmaps reduces distant shimmer by
 selecting a smaller texture level. Both default to Off and work
 independently on HDMI and CRT. Kurt, his muzzle flash, the HUD

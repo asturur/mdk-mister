@@ -567,7 +567,7 @@ index 4ac20b88e69e32be88f8feffc705497536b43abe..732c5f119374dc2d0a4a5f9bd888c74e
      {
          auto seed = std::hash<std::string>{}(key.Program);
 diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
-index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe477aa8bd 100644
+index 22f32e8488f10f17970c758719ad6618c62fbcf5..6ed3bf5e6e476eb521de9076aa381ad8041a700b 100644
 --- a/src/engine/render/Renderer.h
 +++ b/src/engine/render/Renderer.h
 @@ -9,7 +9,9 @@
@@ -591,7 +591,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe
  
          constexpr Material() = default;
          constexpr Material(int texture, int palette, Vector4 colour, int frameCount, Render::Pass pass, float rowShift = 0.0f,
-@@ -337,6 +343,13 @@ namespace Mdk::Engine::Render
+@@ -337,6 +343,15 @@ namespace Mdk::Engine::Render
          };
  
          explicit Renderer(Platform::Window& window, GpuBackend backend = GpuBackend::Auto);
@@ -600,12 +600,14 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe
 +        explicit Renderer(void (*swap)());
 +        void ResizeTarget(Platform::Resolution size);
 +        int HudScale = 1;
++        bool MsaaAvailable() const;
++        void SetMsaa(bool enabled);
 +        void SetTextureFiltering(bool bilinear, bool mipmaps);
 +#endif
          // C#'s Dispose.
          ~Renderer();
          Renderer(const Renderer&) = delete;
-@@ -388,6 +401,10 @@ namespace Mdk::Engine::Render
+@@ -388,6 +403,10 @@ namespace Mdk::Engine::Render
  
          // An 8-bit index texture; frames of animated ones stacked vertically.
          int CreateIndexTexture(int width, int height, std::span<const byte> indices);
@@ -616,7 +618,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe
  
          // New pixels for a texture of the same size (a video's frame, a fading palette).
          void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
-@@ -540,6 +557,30 @@ namespace Mdk::Engine::Render
+@@ -540,6 +559,30 @@ namespace Mdk::Engine::Render
          long long ColourBytes() const;
  
      private:
@@ -647,7 +649,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe
          // ---- Renderer.cs ----
  
          static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-@@ -1251,5 +1292,6 @@ namespace Mdk::Engine::Render
+@@ -1251,5 +1294,6 @@ namespace Mdk::Engine::Render
          SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
  
          void DisposeColours();
@@ -1264,7 +1266,7 @@ index 007401600c4e9ec59654483ff684eff1e26ad322..c189b81c64a76be83fd9b855a76a925b
          enum class TestRun { No, Yes };
  
 diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
-index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..65f19f9dac3ad1ea8f415215aeab45b6c3e26f3c 100644
+index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..6c346a297b46c82b1770f0493799072ce5206be3 100644
 --- a/src/game/flow/Settings.cpp
 +++ b/src/game/flow/Settings.cpp
 @@ -8,7 +8,9 @@
@@ -1331,13 +1333,14 @@ index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..65f19f9dac3ad1ea8f415215aeab45b6
      }
  
      int Settings::Volume(const std::string& value, int fallback)
-@@ -400,7 +419,13 @@ namespace Mdk::Game::Flow
+@@ -400,7 +419,14 @@ namespace Mdk::Game::Flow
          audio.SetBusGain(Engine::Audio::Bus::Music, Gain(MusicVolume));
          audio.SetBusGain(Engine::Audio::Bus::Effects, Gain(EffectsVolume));
          audio.MusicFilter = MusicFilter ? Engine::Audio::Filter::On : Engine::Audio::Filter::Off;
 +#ifdef MDK_PINEDRA
 +        window.SetFrameLimit(FrameLimit);
 +        renderer.HudScale = HudScale;
++        renderer.SetMsaa(AntiAliasing != Engine::Render::AntiAliasing::Off);
 +        renderer.SetTextureFiltering(Bilinear, Mipmaps);
 +#else
          window.Apply(Engine::Platform::DisplaySetup{Fullscreen, WindowSize, ExclusiveSize});
@@ -1346,7 +1349,7 @@ index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..65f19f9dac3ad1ea8f415215aeab45b6
          renderer.SetVSync(VSync);
          renderer.Gamma = Gamma;
 diff --git a/src/game/flow/Settings.h b/src/game/flow/Settings.h
-index 615f173ce8741a07c4f349333faef6ed0abe77d5..a24f8572c7a054faad12de3736cf58c4d2e9f031 100644
+index 615f173ce8741a07c4f349333faef6ed0abe77d5..678cdb7345a35cba4b49be1c477c2da2ede11776 100644
 --- a/src/game/flow/Settings.h
 +++ b/src/game/flow/Settings.h
 @@ -16,7 +16,9 @@
@@ -1376,7 +1379,19 @@ index 615f173ce8741a07c4f349333faef6ed0abe77d5..a24f8572c7a054faad12de3736cf58c4
          // SDL_GPU's driver, from the next start.
          Engine::Render::GpuBackend Backend = Engine::Render::GpuBackend::Auto;
          // The display's gamma (Renderer.Gamma): above 1 brighter.
-@@ -111,6 +121,7 @@ namespace Mdk::Game::Flow
+@@ -91,7 +101,11 @@ namespace Mdk::Game::Flow
+         bool Gore = true;
+         // The levels' look, from the next level on; the 2D screens are filtered at once.
+         Flow::Graphics Graphics = Flow::Graphics::Original;
++#ifdef MDK_PINEDRA
++        Engine::Render::AntiAliasing AntiAliasing = Engine::Render::AntiAliasing::X2;
++#else
+         Engine::Render::AntiAliasing AntiAliasing = Engine::Render::AntiAliasing::Off;
++#endif
+         // How the frame holds the two eyes (Stereo), the eyes' distance apart (MDK units) and the
+         // distance their images converge at (0: infinity).
+         Engine::Render::Stereo Stereo = Engine::Render::Stereo::Off;
+@@ -111,6 +125,7 @@ namespace Mdk::Game::Flow
          Dictionary<Engine::Platform::Key, std::string> PadBindings;
          // Mods by folder; those not listed are on (ModCatalog).
          std::map<std::string, Game::Mods::ModState, Game::Mods::FolderLess> Mods;
@@ -1384,7 +1399,7 @@ index 615f173ce8741a07c4f349333faef6ed0abe77d5..a24f8572c7a054faad12de3736cf58c4
          // The HD textures' upscaler archive and its SHA-256; empty: the platform's default.
          std::string UpscalerUrl;
          std::string UpscalerSha256;
-@@ -119,6 +130,7 @@ namespace Mdk::Game::Flow
+@@ -119,6 +134,7 @@ namespace Mdk::Game::Flow
          {
              return Engine::Upscale::UpscalerSource::Of(UpscalerUrl, UpscalerSha256);
          }
@@ -1799,7 +1814,7 @@ index b75815687362d7961f9b95a48a56b5fe8c296d90..f09999858a20c642d9c0033b5ed8cc80
          return material;
      }
 diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
-index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d447facfa81 100644
+index 9f1838b5962208df679adc573d15a912a21b2141..0c3e90384805f4a3c385d55507723712d00d3488 100644
 --- a/src/game/menu/MenuItems.cpp
 +++ b/src/game/menu/MenuItems.cpp
 @@ -13,8 +13,10 @@
@@ -1867,7 +1882,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
          };
          if (HasTouchPage())
          {
-@@ -650,6 +667,43 @@ namespace Mdk::Game::Menu
+@@ -650,6 +667,56 @@ namespace Mdk::Game::Menu
      void MenuItems::ShowDisplay(std::function<void()> back)
      {
          ClearPage();
@@ -1907,11 +1922,24 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
 +            [&settings](int) { settings.Bilinear = !settings.Bilinear; });
 +        AddOption([&settings] { return std::format("Mipmaps: {}", OnOff(settings.Mipmaps)); },
 +            [&settings](int) { settings.Mipmaps = !settings.Mipmaps; });
++        if (_ui.Renderer().MsaaAvailable())
++        {
++            using Engine::Render::AntiAliasing;
++            AddOption([&settings] { return std::format("MSAA: {}", OnOff(settings.AntiAliasing != AntiAliasing::Off)); },
++                [&settings](int)
++                {
++                    settings.AntiAliasing = settings.AntiAliasing == AntiAliasing::Off ? AntiAliasing::X2 : AntiAliasing::Off;
++                });
++        }
++        else
++        {
++            AddDisabled("MSAA: Off (driver)");
++        }
 +#else
          auto& s = _ui.Settings();
          for (auto item : DisplayMenu::Items(HdTextures::HdMenu::Current()))
          {
-@@ -706,6 +760,7 @@ namespace Mdk::Game::Menu
+@@ -706,6 +773,7 @@ namespace Mdk::Game::Menu
                      break;
              }
          }
@@ -1919,7 +1947,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
  
          EndPage(back);
      }
-@@ -864,6 +919,7 @@ namespace Mdk::Game::Menu
+@@ -864,6 +932,7 @@ namespace Mdk::Game::Menu
          return value >= Engine::Render::StereoModes::MaxConvergence ? "far" : Str::FromFloatTrim(value, 1);
      }
  
@@ -1927,7 +1955,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
      void MenuItems::ShowMods(std::function<void()> back)
      {
          ClearPage();
-@@ -933,6 +989,7 @@ namespace Mdk::Game::Menu
+@@ -933,6 +1002,7 @@ namespace Mdk::Game::Menu
          _jobLine->Text = _job->Progress->Describe();
          _jobBack->Text = _job->Progress->Finished() ? "Back" : "Cancel";
      }
@@ -1935,7 +1963,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
  
      void MenuItems::ShowControls(std::function<void()> back)
      {
-@@ -978,6 +1035,7 @@ namespace Mdk::Game::Menu
+@@ -978,6 +1048,7 @@ namespace Mdk::Game::Menu
          for (const auto& [key, name] : Flow::Settings::PadActions())
          {
              auto entry = std::make_shared<Entry>(PadBindingText(key, name), Kind::Item, nullptr, nullptr);
@@ -1943,7 +1971,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
              std::weak_ptr<Entry> weak = entry;
              entry->Press = [this, weak, key, name]
              {
-@@ -985,7 +1043,9 @@ namespace Mdk::Game::Menu
+@@ -985,7 +1056,9 @@ namespace Mdk::Game::Menu
                  _waiting = key;
                  _waitingDevice = Device::Gamepad;
                  _waitingEntry = self;
@@ -1954,7 +1982,7 @@ index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d44
                  self->Text = std::format("{}: press a button...", name);
              };
              Add(entry);
-@@ -1092,20 +1152,35 @@ namespace Mdk::Game::Menu
+@@ -1092,20 +1165,35 @@ namespace Mdk::Game::Menu
      void MenuItems::WaitForButton(Engine::Platform::Input& input, Key key)
      {
          auto button = input.LastPadControl();

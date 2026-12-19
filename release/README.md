@@ -66,7 +66,7 @@ checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
 - Replaying the patch against the pinned base reproduced the tree at
-  Collection commit `fdf74a1` (`5738e6fe91f9f115d8573f97ec08f915d87b355f`).
+  Collection commit `3a3072d` (`d2fe1b4fd697d3d442d7ffa1ed8926f90741291d`).
 - Both MiSTer builds exclude the desktop HD generator and HTTP clients.
   The Collection build and standalone package tests scan the executable for
   libcurl, the upscaler and download commands. The offline ARM capture runner
@@ -74,9 +74,14 @@ DualShock 4 is pending.
 - All 12 Linux host tests passed, including a synthetic mixed-case installation,
   a missing file in mission six, a CRLF settings round trip and the missing
   resolution key cases for both insertion and launcher fallback.
-- A stub executable verified that Collection's launcher preserves the driver's
-  MSAA default, the player's `msaa=0` setting and explicit environment overrides.
-  Rendering with MSAA enabled still needs a hardware check.
+- On the standalone Pinedra SDK core 1.6.3 at 125 MHz with driver 0.5.81,
+  the Collection binary switched from Off to 2× MSAA in Video. Launching with
+  `PND_MSAA=0` disabled the row and preserved the saved preference. The
+  standalone build retained 2× after relaunch and switched off while paused.
+  At 960 × 720, the last 120 frames of the stationary LEVEL3 opening averaged
+  59.97 fps in both runs. Mean GPU time was 13.67 ms off and 13.87 ms on.
+  These temporary binaries ran directly on the SDK core. Testing the full
+  Collection launch path remains outstanding.
 - The actual installed game and the file list from `setup_mdk_2.1.0.29.exe`
   both produced complete 71-file plans of 157,264,699 bytes. The real installer
   was only listed. No installation was run against the original data.

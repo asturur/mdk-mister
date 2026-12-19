@@ -11,3 +11,9 @@ void capture_current_frame(void)
 {
     g->cfg.capture_frame = g->frame;
 }
+
+// The driver's framebuffer register for the frame after pnd_gl_swap().
+int capture_msaa_enabled(void)
+{
+    return (g->shadow[R_FB_CONFIG] & 1) != 0;
+}

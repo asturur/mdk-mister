@@ -72,6 +72,7 @@ struct Renderer::PinedraState {
     std::vector<int> capacities;
     GLuint bound = 0;
     bool bilinear = false, mipmaps = false;
+    GLint contextSamples = 0;
     bool hasFrame = false;
     std::optional<DepthBand> band;
 
@@ -246,6 +247,7 @@ Renderer::Renderer(void (*swap)()) : _state(std::make_unique<PinedraState>())
     CreateDynamicMesh(4096 * 6);
 #ifndef MDK_CPU_BENCH
     glViewport(0, 0, _targetWidth, _targetHeight);
+    glGetIntegerv(GL_SAMPLES, &_state->contextSamples);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
@@ -265,6 +267,24 @@ Renderer::Renderer(void (*swap)()) : _state(std::make_unique<PinedraState>())
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 #endif
 }
+bool Renderer::MsaaAvailable() const { return _state->contextSamples > 1; }
+
+void Renderer::SetMsaa(bool enabled)
+{
+#ifndef MDK_CPU_BENCH
+    // Pinedra latches GL_MULTISAMPLE for the next frame at swap.
+    if (enabled && MsaaAvailable()) {
+        glEnable(GL_MULTISAMPLE);
+        _samples = _state->contextSamples;
+    } else {
+        glDisable(GL_MULTISAMPLE);
+        _samples = 1;
+    }
+#else
+    (void)enabled;
+#endif
+}
+
 void Renderer::SetTextureFiltering(bool bilinear, bool mipmaps)
 {
 #ifndef MDK_CPU_BENCH

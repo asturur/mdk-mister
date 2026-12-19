@@ -36,6 +36,12 @@ For an external integration such as Zaparoo, the on-demand commands are `/media/
 
 Open **Options → Video** from the main menu or while paused. Use Left, Right or Accept to change a setting. MDK saves these choices in `mdk/user/settings.cfg`. The default is 800 × 600 at 60 fps with a 1× HUD.
 
+**MSAA** smooths polygon edges. Switch it on or off from Video while playing.
+It defaults to 2× on the bundled core and keeps your saved `antialiasing` choice.
+Older settings files may already have it set to Off. If the launcher disables
+multisampling with `PND_MSAA=0`, Video shows **Off (driver)** until the next
+launch with multisampling available.
+
 **Bilinear** smooths the 3D textures by blending adjacent texels. **Mipmaps** reduces shimmer on distant surfaces by choosing a smaller texture level. Both switches default to Off and work independently on HDMI and CRT. Enabling both uses bilinear filtering within the nearest mip level. Kurt, his muzzle flash, the HUD, menus and streamed video keep nearest-neighbour sampling.
 
 **HUD scale** uses 1× or 2× on both HDMI and CRT. Each original HUD pixel occupies one pixel or a 2 × 2 block in the game framebuffer, before MiSTer's final scaling. At 2× on a 640-pixel-wide frame the fifth inventory item moves up a row to clear the health panel. Long messages can use the small font. Both messages and the scope's zoom number can fall back to 1× to fit. The scope mask, aiming point and camera windows stay aligned with the view. Messages and the freefall skull fade in place of fractional zoom animations.

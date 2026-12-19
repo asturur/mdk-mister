@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 export LD_LIBRARY_PATH="$PWD/lib"
 export MDK_DATA_DIR="$PWD/game-data" MDK_USER_DIR="$PWD/user"
-export PND_MODE=640x480 PND_MSAA=0 PND_240P=0 PND_SPLASH=0
+export PND_MODE=640x480 PND_240P=0 PND_SPLASH=0
 # Both PND_HZ and PND_VSYNC would override SDL's live swap interval.
 unset PND_SCAN_HZ PND_VRR PND_HZ PND_VSYNC
 case "${0##*/}" in

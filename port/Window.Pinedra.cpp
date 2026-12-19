@@ -12,6 +12,7 @@
 extern "C" {
 #include "dev.h"
 void capture_current_frame();
+int capture_msaa_enabled();
 void resize_capture(int width, int height);
 }
 #endif
@@ -68,6 +69,7 @@ Window::Window(const std::string& title, int width, int height, Platform::Visibi
     pnd_gl_config cfg{};
     cfg.width = size.Width;
     cfg.height = size.Height;
+    cfg.msaa = GetEnv("PND_MSAA") != "0";
     cfg.framebuffers = 2;
     cfg.discard_on_swap = cfg.fast = 1;
     cfg.vp_scale[0] = cfg.vp_scale[1] = 1;
@@ -226,6 +228,8 @@ Renderer::Renderer(Platform::Window& window, GpuBackend backend) : Renderer(null
     _present = [this,prev=pnd_gl_stats{}](const auto& capture) mutable {
         if (capture) capture_current_frame();
         pnd_gl_swap();
+        if (capture_msaa_enabled() != (Samples() > 1))
+            throw std::runtime_error("MSAA setting disagrees with Pinedra framebuffer");
         const auto s = *pnd_gl_get_stats();
         if (capture || s.frame % 60 == 0) {
             std::fprintf(stderr,"frame=%u draws=%d triangles=%d emitted=%llu uploads=%llu uploadBytes=%llu heap=%u snapshots=%u unsupported=%llu dropped=%llu overflow=%u\n",

@@ -497,10 +497,10 @@ index 0000000000000000000000000000000000000000..002b9af279ae16c06cd55d332e62702c
 +SOFTWARE.
 diff --git a/ports/mdk/README.md b/ports/mdk/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..9165cca193954f6d92c0b9ba8d8336661a421bb1
+index 0000000000000000000000000000000000000000..b8a1650d782cadc5740d45629dc4249a8e8c39a0
 --- /dev/null
 +++ b/ports/mdk/README.md
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,70 @@
 +# MDK
 +
 +Shiny Entertainment's 1997 game through the
@@ -550,6 +550,11 @@ index 0000000000000000000000000000000000000000..9165cca193954f6d92c0b9ba8d833666
 +refresh rate at native 60 Hz. Large scenes and higher resolutions can run slower.
 +HUD scale is 1× or 2×. Bilinear filtering and mipmaps apply to the world
 +independently, keeping Kurt, the HUD and menus sharp.
++
++MSAA smooths polygon edges. Switch it on or off in Video, including while
++paused. It defaults to On unless MDK already has a saved setting. If Video
++shows **MSAA: Off (driver)**, check for `msaa=0` in Collection's
++`settings/mdk.cfg`. Remove that line and relaunch to enable the switch.
 +
 +## Build
 +
@@ -1135,10 +1140,10 @@ index 0000000000000000000000000000000000000000..5719bf810b0a2804c94eff067d4f3e0b
 +         Image _moon;
 diff --git a/ports/mdk/mdk-game.patch b/ports/mdk/mdk-game.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc4817966e06
+index 0000000000000000000000000000000000000000..d4f39fe680aceed2eede507251156110918d56b2
 --- /dev/null
 +++ b/ports/mdk/mdk-game.patch
-@@ -0,0 +1,726 @@
+@@ -0,0 +1,752 @@
 +diff --git a/src/app/Program.cpp b/src/app/Program.cpp
 +index eff07dfbb3bca06dc29d82581e2b77c354ca71d4..7452fc1cf9a6c3b6eb538152c3338da81bb5dc14 100644
 +--- a/src/app/Program.cpp
@@ -1412,7 +1417,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +         enum class TestRun { No, Yes };
 + 
 +diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
-+index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..65f19f9dac3ad1ea8f415215aeab45b6c3e26f3c 100644
++index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..6c346a297b46c82b1770f0493799072ce5206be3 100644
 +--- a/src/game/flow/Settings.cpp
 ++++ b/src/game/flow/Settings.cpp
 +@@ -8,7 +8,9 @@
@@ -1479,13 +1484,14 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +     }
 + 
 +     int Settings::Volume(const std::string& value, int fallback)
-+@@ -400,7 +419,13 @@ namespace Mdk::Game::Flow
++@@ -400,7 +419,14 @@ namespace Mdk::Game::Flow
 +         audio.SetBusGain(Engine::Audio::Bus::Music, Gain(MusicVolume));
 +         audio.SetBusGain(Engine::Audio::Bus::Effects, Gain(EffectsVolume));
 +         audio.MusicFilter = MusicFilter ? Engine::Audio::Filter::On : Engine::Audio::Filter::Off;
 ++#ifdef MDK_PINEDRA
 ++        window.SetFrameLimit(FrameLimit);
 ++        renderer.HudScale = HudScale;
+++        renderer.SetMsaa(AntiAliasing != Engine::Render::AntiAliasing::Off);
 ++        renderer.SetTextureFiltering(Bilinear, Mipmaps);
 ++#else
 +         window.Apply(Engine::Platform::DisplaySetup{Fullscreen, WindowSize, ExclusiveSize});
@@ -1494,7 +1500,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +         renderer.SetVSync(VSync);
 +         renderer.Gamma = Gamma;
 +diff --git a/src/game/flow/Settings.h b/src/game/flow/Settings.h
-+index 615f173ce8741a07c4f349333faef6ed0abe77d5..a24f8572c7a054faad12de3736cf58c4d2e9f031 100644
++index 615f173ce8741a07c4f349333faef6ed0abe77d5..678cdb7345a35cba4b49be1c477c2da2ede11776 100644
 +--- a/src/game/flow/Settings.h
 ++++ b/src/game/flow/Settings.h
 +@@ -16,7 +16,9 @@
@@ -1524,7 +1530,19 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +         // SDL_GPU's driver, from the next start.
 +         Engine::Render::GpuBackend Backend = Engine::Render::GpuBackend::Auto;
 +         // The display's gamma (Renderer.Gamma): above 1 brighter.
-+@@ -111,6 +121,7 @@ namespace Mdk::Game::Flow
++@@ -91,7 +101,11 @@ namespace Mdk::Game::Flow
++         bool Gore = true;
++         // The levels' look, from the next level on; the 2D screens are filtered at once.
++         Flow::Graphics Graphics = Flow::Graphics::Original;
+++#ifdef MDK_PINEDRA
+++        Engine::Render::AntiAliasing AntiAliasing = Engine::Render::AntiAliasing::X2;
+++#else
++         Engine::Render::AntiAliasing AntiAliasing = Engine::Render::AntiAliasing::Off;
+++#endif
++         // How the frame holds the two eyes (Stereo), the eyes' distance apart (MDK units) and the
++         // distance their images converge at (0: infinity).
++         Engine::Render::Stereo Stereo = Engine::Render::Stereo::Off;
++@@ -111,6 +125,7 @@ namespace Mdk::Game::Flow
 +         Dictionary<Engine::Platform::Key, std::string> PadBindings;
 +         // Mods by folder; those not listed are on (ModCatalog).
 +         std::map<std::string, Game::Mods::ModState, Game::Mods::FolderLess> Mods;
@@ -1532,7 +1550,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +         // The HD textures' upscaler archive and its SHA-256; empty: the platform's default.
 +         std::string UpscalerUrl;
 +         std::string UpscalerSha256;
-+@@ -119,6 +130,7 @@ namespace Mdk::Game::Flow
++@@ -119,6 +134,7 @@ namespace Mdk::Game::Flow
 +         {
 +             return Engine::Upscale::UpscalerSource::Of(UpscalerUrl, UpscalerSha256);
 +         }
@@ -1571,7 +1589,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +             {
 +                 Engine::Platform::MenuKey menuKey{};
 +diff --git a/src/game/menu/MenuItems.cpp b/src/game/menu/MenuItems.cpp
-+index 9f1838b5962208df679adc573d15a912a21b2141..82646a734dfaae161da9bec81e040d447facfa81 100644
++index 9f1838b5962208df679adc573d15a912a21b2141..0c3e90384805f4a3c385d55507723712d00d3488 100644
 +--- a/src/game/menu/MenuItems.cpp
 ++++ b/src/game/menu/MenuItems.cpp
 +@@ -13,8 +13,10 @@
@@ -1639,7 +1657,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +         };
 +         if (HasTouchPage())
 +         {
-+@@ -650,6 +667,43 @@ namespace Mdk::Game::Menu
++@@ -650,6 +667,56 @@ namespace Mdk::Game::Menu
 +     void MenuItems::ShowDisplay(std::function<void()> back)
 +     {
 +         ClearPage();
@@ -1679,11 +1697,24 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 ++            [&settings](int) { settings.Bilinear = !settings.Bilinear; });
 ++        AddOption([&settings] { return std::format("Mipmaps: {}", OnOff(settings.Mipmaps)); },
 ++            [&settings](int) { settings.Mipmaps = !settings.Mipmaps; });
+++        if (_ui.Renderer().MsaaAvailable())
+++        {
+++            using Engine::Render::AntiAliasing;
+++            AddOption([&settings] { return std::format("MSAA: {}", OnOff(settings.AntiAliasing != AntiAliasing::Off)); },
+++                [&settings](int)
+++                {
+++                    settings.AntiAliasing = settings.AntiAliasing == AntiAliasing::Off ? AntiAliasing::X2 : AntiAliasing::Off;
+++                });
+++        }
+++        else
+++        {
+++            AddDisabled("MSAA: Off (driver)");
+++        }
 ++#else
 +         auto& s = _ui.Settings();
 +         for (auto item : DisplayMenu::Items(HdTextures::HdMenu::Current()))
 +         {
-+@@ -706,6 +760,7 @@ namespace Mdk::Game::Menu
++@@ -706,6 +773,7 @@ namespace Mdk::Game::Menu
 +                     break;
 +             }
 +         }
@@ -1691,7 +1722,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 + 
 +         EndPage(back);
 +     }
-+@@ -864,6 +919,7 @@ namespace Mdk::Game::Menu
++@@ -864,6 +932,7 @@ namespace Mdk::Game::Menu
 +         return value >= Engine::Render::StereoModes::MaxConvergence ? "far" : Str::FromFloatTrim(value, 1);
 +     }
 + 
@@ -1699,7 +1730,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +     void MenuItems::ShowMods(std::function<void()> back)
 +     {
 +         ClearPage();
-+@@ -933,6 +989,7 @@ namespace Mdk::Game::Menu
++@@ -933,6 +1002,7 @@ namespace Mdk::Game::Menu
 +         _jobLine->Text = _job->Progress->Describe();
 +         _jobBack->Text = _job->Progress->Finished() ? "Back" : "Cancel";
 +     }
@@ -1707,7 +1738,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 + 
 +     void MenuItems::ShowControls(std::function<void()> back)
 +     {
-+@@ -978,6 +1035,7 @@ namespace Mdk::Game::Menu
++@@ -978,6 +1048,7 @@ namespace Mdk::Game::Menu
 +         for (const auto& [key, name] : Flow::Settings::PadActions())
 +         {
 +             auto entry = std::make_shared<Entry>(PadBindingText(key, name), Kind::Item, nullptr, nullptr);
@@ -1715,7 +1746,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +             std::weak_ptr<Entry> weak = entry;
 +             entry->Press = [this, weak, key, name]
 +             {
-+@@ -985,7 +1043,9 @@ namespace Mdk::Game::Menu
++@@ -985,7 +1056,9 @@ namespace Mdk::Game::Menu
 +                 _waiting = key;
 +                 _waitingDevice = Device::Gamepad;
 +                 _waitingEntry = self;
@@ -1726,7 +1757,7 @@ index 0000000000000000000000000000000000000000..766f7dd10cf7fe3b4b16bf56fc8dcc48
 +                 self->Text = std::format("{}: press a button...", name);
 +             };
 +             Add(entry);
-+@@ -1092,20 +1152,35 @@ namespace Mdk::Game::Menu
++@@ -1092,20 +1165,35 @@ namespace Mdk::Game::Menu
 +     void MenuItems::WaitForButton(Engine::Platform::Input& input, Key key)
 +     {
 +         auto button = input.LastPadControl();
@@ -2255,10 +2286,10 @@ index 0000000000000000000000000000000000000000..6dbbf3d6c187b8b520ccaf496ee8759f
 +     }
 diff --git a/ports/mdk/mdk-platform.patch b/ports/mdk/mdk-platform.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e638f02c7
+index 0000000000000000000000000000000000000000..205faf44ca6faf5a41459d53adc76c8023dcfc4b
 --- /dev/null
 +++ b/ports/mdk/mdk-platform.patch
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,542 @@
 +diff --git a/src/engine/platform/Display.cpp b/src/engine/platform/Display.cpp
 +index 8b588c8c9027dfbe23e59ef14cdf3a93174e259b..9b26ae13da31285b7a552223f2d554b7f20ef7e4 100644
 +--- a/src/engine/platform/Display.cpp
@@ -2453,10 +2484,10 @@ index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e
 +         std::optional<DisplaySetup> _setup;
 +diff --git a/Window.Pinedra.cpp b/Window.Pinedra.cpp
 +new file mode 100644
-+index 0000000..86a9ba5
++index 0000000..60bda39
 +--- /dev/null
 ++++ b/Window.Pinedra.cpp
-+@@ -0,0 +1,252 @@
++@@ -0,0 +1,256 @@
 ++#include "engine/platform/Window.h"
 ++#include "PinedraPad.h"
 ++#include "engine/platform/TouchControls.h"
@@ -2471,6 +2502,7 @@ index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e
 ++extern "C" {
 ++#include "dev.h"
 ++void capture_current_frame();
+++int capture_msaa_enabled();
 ++void resize_capture(int width, int height);
 ++}
 ++#endif
@@ -2527,6 +2559,7 @@ index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e
 ++    pnd_gl_config cfg{};
 ++    cfg.width = size.Width;
 ++    cfg.height = size.Height;
+++    cfg.msaa = GetEnv("PND_MSAA") != "0";
 ++    cfg.framebuffers = 2;
 ++    cfg.discard_on_swap = cfg.fast = 1;
 ++    cfg.vp_scale[0] = cfg.vp_scale[1] = 1;
@@ -2685,6 +2718,8 @@ index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e
 ++    _present = [this,prev=pnd_gl_stats{}](const auto& capture) mutable {
 ++        if (capture) capture_current_frame();
 ++        pnd_gl_swap();
+++        if (capture_msaa_enabled() != (Samples() > 1))
+++            throw std::runtime_error("MSAA setting disagrees with Pinedra framebuffer");
 ++        const auto s = *pnd_gl_get_stats();
 ++        if (capture || s.frame % 60 == 0) {
 ++            std::fprintf(stderr,"frame=%u draws=%d triangles=%d emitted=%llu uploads=%llu uploadBytes=%llu heap=%u snapshots=%u unsupported=%llu dropped=%llu overflow=%u\n",
@@ -2799,10 +2834,10 @@ index 0000000000000000000000000000000000000000..5a9379212c84786784fe816e4ffb2a9e
 ++}
 diff --git a/ports/mdk/mdk-render.patch b/ports/mdk/mdk-render.patch
 new file mode 100644
-index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03154776e4
+index 0000000000000000000000000000000000000000..e0851189fdc33707043cd6b3c1a0427fff6eeb55
 --- /dev/null
 +++ b/ports/mdk/mdk-render.patch
-@@ -0,0 +1,954 @@
+@@ -0,0 +1,976 @@
 +diff --git a/src/engine/render/Renderer.Stereo.cpp b/src/engine/render/Renderer.Stereo.cpp
 +index 847caaebdddea1e2d291c6c9be034d040adc9ff1..9bf101fac5e7cbc627cadf20601de2307ec5e697 100644
 +--- a/src/engine/render/Renderer.Stereo.cpp
@@ -2930,7 +2965,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 +     {
 +         auto seed = std::hash<std::string>{}(key.Program);
 +diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
-+index 22f32e8488f10f17970c758719ad6618c62fbcf5..8dd3e8fd894c9bb325aa40031742aabe477aa8bd 100644
++index 22f32e8488f10f17970c758719ad6618c62fbcf5..6ed3bf5e6e476eb521de9076aa381ad8041a700b 100644
 +--- a/src/engine/render/Renderer.h
 ++++ b/src/engine/render/Renderer.h
 +@@ -9,7 +9,9 @@
@@ -2954,7 +2989,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 + 
 +         constexpr Material() = default;
 +         constexpr Material(int texture, int palette, Vector4 colour, int frameCount, Render::Pass pass, float rowShift = 0.0f,
-+@@ -337,6 +343,13 @@ namespace Mdk::Engine::Render
++@@ -337,6 +343,15 @@ namespace Mdk::Engine::Render
 +         };
 + 
 +         explicit Renderer(Platform::Window& window, GpuBackend backend = GpuBackend::Auto);
@@ -2963,12 +2998,14 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 ++        explicit Renderer(void (*swap)());
 ++        void ResizeTarget(Platform::Resolution size);
 ++        int HudScale = 1;
+++        bool MsaaAvailable() const;
+++        void SetMsaa(bool enabled);
 ++        void SetTextureFiltering(bool bilinear, bool mipmaps);
 ++#endif
 +         // C#'s Dispose.
 +         ~Renderer();
 +         Renderer(const Renderer&) = delete;
-+@@ -388,6 +401,10 @@ namespace Mdk::Engine::Render
++@@ -388,6 +403,10 @@ namespace Mdk::Engine::Render
 + 
 +         // An 8-bit index texture; frames of animated ones stacked vertically.
 +         int CreateIndexTexture(int width, int height, std::span<const byte> indices);
@@ -2979,7 +3016,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 + 
 +         // New pixels for a texture of the same size (a video's frame, a fading palette).
 +         void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
-+@@ -540,6 +557,30 @@ namespace Mdk::Engine::Render
++@@ -540,6 +559,30 @@ namespace Mdk::Engine::Render
 +         long long ColourBytes() const;
 + 
 +     private:
@@ -3010,7 +3047,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 +         // ---- Renderer.cs ----
 + 
 +         static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-+@@ -1251,5 +1292,6 @@ namespace Mdk::Engine::Render
++@@ -1251,5 +1294,6 @@ namespace Mdk::Engine::Render
 +         SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
 + 
 +         void DisposeColours();
@@ -3145,10 +3182,10 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 ++}
 +diff --git a/Renderer.Pinedra.cpp b/Renderer.Pinedra.cpp
 +new file mode 100644
-+index 0000000..7ddd8c7
++index 0000000..9f923e3
 +--- /dev/null
 ++++ b/Renderer.Pinedra.cpp
-+@@ -0,0 +1,608 @@
++@@ -0,0 +1,628 @@
 ++// Fixed-function implementation of the original-look draw queue.
 ++// The caller owns a current Pinedra GL context and outlives the renderer.
 ++#include "engine/render/Renderer.h"
@@ -3223,6 +3260,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 ++    std::vector<int> capacities;
 ++    GLuint bound = 0;
 ++    bool bilinear = false, mipmaps = false;
+++    GLint contextSamples = 0;
 ++    bool hasFrame = false;
 ++    std::optional<DepthBand> band;
 ++
@@ -3397,6 +3435,7 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 ++    CreateDynamicMesh(4096 * 6);
 ++#ifndef MDK_CPU_BENCH
 ++    glViewport(0, 0, _targetWidth, _targetHeight);
+++    glGetIntegerv(GL_SAMPLES, &_state->contextSamples);
 ++    glMatrixMode(GL_PROJECTION);
 ++    glLoadIdentity();
 ++    glMatrixMode(GL_MODELVIEW);
@@ -3416,6 +3455,24 @@ index 0000000000000000000000000000000000000000..05f07cdc241ca7450a3c2ef5d91a4b03
 ++    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 ++#endif
 ++}
+++bool Renderer::MsaaAvailable() const { return _state->contextSamples > 1; }
+++
+++void Renderer::SetMsaa(bool enabled)
+++{
+++#ifndef MDK_CPU_BENCH
+++    // Pinedra latches GL_MULTISAMPLE for the next frame at swap.
+++    if (enabled && MsaaAvailable()) {
+++        glEnable(GL_MULTISAMPLE);
+++        _samples = _state->contextSamples;
+++    } else {
+++        glDisable(GL_MULTISAMPLE);
+++        _samples = 1;
+++    }
+++#else
+++    (void)enabled;
+++#endif
+++}
+++
 ++void Renderer::SetTextureFiltering(bool bilinear, bool mipmaps)
 ++{
 ++#ifndef MDK_CPU_BENCH

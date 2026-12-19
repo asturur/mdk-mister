@@ -66,7 +66,7 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     grep -q "^Menu: Resume" /tmp/video.log
     export MDK_USER_DIR=/tmp/user
     video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Right@0.6,Menu.Right@0.7,Menu.Right@0.8,Menu.Right@0.9,Menu.Right@1,Menu.Down@1.2,Menu.Accept@1.4,Menu.Down@1.5,Menu.Right@1.6,Menu.Down@1.8,Menu.Right@2,Menu.Down@2.2,Menu.Accept@2.4 --wait=2.7
-    grep -Fqx "Menu: Resolution: 800x600 (4:3) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
+    grep -Fqx "Menu: Resolution: 800x600 (4:3) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | MSAA: On | Back" /tmp/video.log
     for size in 800x600 960x720 640x360 960x540 1280x720 640x480 720x540; do
         grep -q "render target $size," /tmp/video.log
     done
@@ -78,11 +78,11 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     MDK_HDMI_MODE=800x600 video_test --menu --wait=0.5
     grep -q "render target 800x600" /tmp/video.log
     video_test --level=3 --wait=4 --press=Menu.Back@1,Menu.Down@1.2,Menu.Down@1.3,Menu.Accept@1.4,Menu.Accept@1.6,Menu.Left@1.8,Menu.Left@1.9,Menu.Left@2,Menu.Down@2.2,Menu.Down@2.4,Menu.Down@2.6,Menu.Left@2.8,Menu.Back@3,Menu.Back@3.2,Menu.Back@3.4
-    grep -Fqx "Menu: Resolution: 720x540 (4:3) | FPS cap: 30 | HUD scale: 2x | Bilinear: On | Mipmaps: On | Back" /tmp/video.log
+    grep -Fqx "Menu: Resolution: 720x540 (4:3) | FPS cap: 30 | HUD scale: 2x | Bilinear: On | Mipmaps: On | MSAA: On | Back" /tmp/video.log
     grep -q "render target 960x540" /tmp/video.log
     grep -qx "exclusive_size=960x540" "$MDK_USER_DIR/settings.cfg"
     MDK_PROFILE=crt PND_MODE=640x480 video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Down@0.6,Menu.Left@0.7,Menu.Down@0.9,Menu.Down@1.1,Menu.Accept@1.3 --wait=1.6
-    grep -Fqx "Menu: CRT: 640x480 (fixed) | FPS cap: 30 | HUD scale: 2x | Bilinear: Off | Mipmaps: On | Back" /tmp/video.log
+    grep -Fqx "Menu: CRT: 640x480 (fixed) | FPS cap: 30 | HUD scale: 2x | Bilinear: Off | Mipmaps: On | MSAA: On | Back" /tmp/video.log
     grep -q "render target 640x480" /tmp/video.log
     grep -qx "exclusive_size=960x540" "$MDK_USER_DIR/settings.cfg"
     grep -qx "frame_limit=60" "$MDK_USER_DIR/settings.cfg"
@@ -91,7 +91,20 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     grep -qx "mipmaps=False" "$MDK_USER_DIR/settings.cfg"
     printf "bilinear=bad\nmipmaps=invalid\nhud_scale=1.5\nhud_scale=0\nhud_scale=999\n" >> "$MDK_USER_DIR/settings.cfg"
     video_test --menu --options --press=Menu.Accept@0.3 --wait=0.6
-    grep -Fqx "Menu: Resolution: 960x540 (16:9) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | Back" /tmp/video.log
+    grep -Fqx "Menu: Resolution: 960x540 (16:9) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | MSAA: On | Back" /tmp/video.log
+    # Switch MSAA off in Video, then back on while paused after a relaunch.
+    video_test --menu --options --wait=2 --press=Menu.Accept@0.3,Menu.Down@0.5,Menu.Down@0.7,Menu.Down@0.9,Menu.Down@1.1,Menu.Down@1.3,Menu.Accept@1.5
+    grep -q "MSAA off," /tmp/video.log
+    grep -qx "antialiasing=Off" "$MDK_USER_DIR/settings.cfg"
+    video_test --level=3 --wait=4 --press=Menu.Back@1,Menu.Down@1.2,Menu.Down@1.3,Menu.Accept@1.4,Menu.Accept@1.6,Menu.Down@1.8,Menu.Down@2,Menu.Down@2.2,Menu.Down@2.4,Menu.Down@2.6,Menu.Right@2.8,Menu.Back@3,Menu.Back@3.2,Menu.Back@3.4
+    grep -Fq "MSAA: Off | Back" /tmp/video.log
+    grep -q "MSAA 2x," /tmp/video.log
+    grep -qx "antialiasing=X2" "$MDK_USER_DIR/settings.cfg"
+    # A launcher veto survives changing another setting, without losing the preference.
+    PND_MSAA=0 video_test --menu --options --press=Menu.Accept@0.3,Menu.Down@0.5,Menu.Right@0.7 --wait=1
+    grep -Fq "MSAA: Off (driver)" /tmp/video.log
+    grep -q "MSAA off," /tmp/video.log
+    grep -qx "antialiasing=X2" "$MDK_USER_DIR/settings.cfg"
     # Menu missions 1-5 have a briefing. Mission 6 is LEVEL5 on disk and
     # must start directly, without waiting on a blank page or reusing fall 5.
     for level in 7 6 3 4 8; do
