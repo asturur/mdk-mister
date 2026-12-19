@@ -65,11 +65,15 @@ cannot pause MDK. The menu test saves B, L2, R2, L3 and R3 assignments and
 checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
-- Clean replay produced Collection tree `56d4ec7882fffe1188eb00d92eb48ad92289a7b4`.
-  Restoring the backup twice with cached dependencies succeeded and exporting
-  the MDK patch reproduced it byte for byte.
+- Replaying the patch against the pinned base reproduced the tree at
+  [Collection commit 0450d89](https://github.com/asturur/collection/commit/0450d8959dbd3e8c7c2699fb638e991e6277a5a9)
+  (`59c1aa7e2b4cba06d67e49d01f1025952c2ca1f1`).
 - All 12 Linux host tests passed, including a synthetic mixed-case installation,
-  a missing file in mission six and a CRLF settings round trip.
+  a missing file in mission six, a CRLF settings round trip and the missing
+  resolution key cases for both insertion and launcher fallback.
+- A stub executable verified that Collection's launcher preserves the driver's
+  MSAA default, the player's `msaa=0` setting and explicit environment overrides.
+  Rendering with MSAA enabled still needs a hardware check.
 - The actual installed game and the file list from `setup_mdk_2.1.0.29.exe`
   both produced complete 71-file plans of 157,264,699 bytes. The real installer
   was only listed. No installation was run against the original data.
