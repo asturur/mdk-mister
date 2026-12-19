@@ -184,7 +184,7 @@ index 5f6767546b7ed5a9c8fe5cde55a3f3a866ecb0a4..0c2a38d580dd94a7072d8016a65c518b
      if (!buf)
          return -1;
 diff --git a/ports/config/install.c b/ports/config/install.c
-index 1aae3e4225fe584140ed383daa1a87cd4494ee14..acadc29e34778007ca4c533aec24e4abb0892e80 100644
+index 1aae3e4225fe584140ed383daa1a87cd4494ee14..b50b46143edb747404643549bf237c5adf248f8e 100644
 --- a/ports/config/install.c
 +++ b/ports/config/install.c
 @@ -306,6 +306,30 @@ static const rule TY[] = {
@@ -222,7 +222,7 @@ index 1aae3e4225fe584140ed383daa1a87cd4494ee14..acadc29e34778007ca4c533aec24e4ab
        "game's folder Homeworld1Classic/Data"),
      G("tyrian", TY, 0, "Tyrian 2.1 is freeware: Get the game downloads it. Tyrian 2000 (GOG) works too.",
        "the folder with tyrian1.lvl (the freeware's tyrian21, or Tyrian 2000's)"),
-+    GS("mdk", MDK, "setup_mdk_2.1.0.29.exe", "The original MDK is on GOG.",
++    GS("mdk", MDK, "setup_mdk_1.0_hotfix_(56405).exe", "The original MDK is on GOG.",
 +      "the TRAVERSE, FALL3D, STREAM and MISC folders from the installed game"),
  #ifdef PND_OVERLAY
  #include "overlay/install_games.inc"
@@ -497,10 +497,10 @@ index 0000000000000000000000000000000000000000..002b9af279ae16c06cd55d332e62702c
 +SOFTWARE.
 diff --git a/ports/mdk/README.md b/ports/mdk/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8a1650d782cadc5740d45629dc4249a8e8c39a0
+index 0000000000000000000000000000000000000000..10a8d3196bf2c9a1a8b6ebc070c60d86cbba1ddc
 --- /dev/null
 +++ b/ports/mdk/README.md
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +# MDK
 +
 +Shiny Entertainment's 1997 game through the
@@ -510,10 +510,11 @@ index 0000000000000000000000000000000000000000..b8a1650d782cadc5740d45629dc4249a
 +
 +## Install and play
 +
-+Put your own GOG offline setup file (`setup_mdk_2.1.0.29.exe`) or the installed
-+game's `TRAVERSE`, `FALL3D`, `STREAM` and `MISC` folders in Collection's install
-+folder. Select MDK and install. The installer checks all six missions. It also
-+takes the slides and films when present. The catalogue picture comes from
++Put your GOG offline installer (`setup_mdk_1.0_hotfix_(56405).exe`) in
++Collection's install folder. You can also use the installed game's `TRAVERSE`,
++`FALL3D`, `STREAM` and `MISC` folders. Select MDK and install.
++The installer checks all six missions and includes slides and films when
++present. The catalogue picture comes from
 +`MISC/MDKS_001.GIF` and the music player reads a WAV cue from each mission's SNI.
 +
 +The default data folder is `/media/fat/games/pinedra/mdk/`. Saves and settings

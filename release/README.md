@@ -66,7 +66,7 @@ checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
 - Replaying the patch against the pinned base reproduced the tree at
-  Collection commit `3a3072d` (`d2fe1b4fd697d3d442d7ffa1ed8926f90741291d`).
+  Collection commit `11fa870` (`43668cc3a36e8d92075feec6c29a57fb8a91d483`).
 - Both MiSTer builds exclude the desktop HD generator and HTTP clients.
   The Collection build and standalone package tests scan the executable for
   libcurl, the upscaler and download commands. The offline ARM capture runner
@@ -82,7 +82,8 @@ DualShock 4 is pending.
   59.97 fps in both runs. Mean GPU time was 13.67 ms off and 13.87 ms on.
   These temporary binaries ran directly on the SDK core. Testing the full
   Collection launch path remains outstanding.
-- The actual installed game and the file list from `setup_mdk_2.1.0.29.exe`
+- Config's install hint names `setup_mdk_1.0_hotfix_(56405).exe`.
+  The installed game and the older file list from `setup_mdk_2.1.0.29.exe`
   both produced complete 71-file plans of 157,264,699 bytes. The real installer
   was only listed. No installation was run against the original data.
 - The art test decoded the player's GIF. The ARM music tool indexed six WAV ranges.
