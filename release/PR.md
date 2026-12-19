@@ -7,7 +7,8 @@ at `367cc6fc`, with the Pinedra renderer and SDL2 platform changes applied durin
 the build. Collection uses its existing launcher and shared driver. The game
 data comes from the player's own GOG offline installer or installed copy.
 
-The tile links to the same fork. The recipe clones it with `--no-upstream` and applies the MiSTer patches in this PR.
+The tile links to the same fork. The backup recipe clones it with plain Git
+and applies the MiSTer patches to the pinned [upstream MDK SDL](https://github.com/nautilusbits/mdk-sdl) commit.
 
 The installer checks all six missions. Config reads and writes MDK's saved
 resolution, loads the player's picture and offers a music preview from each

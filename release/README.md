@@ -1,6 +1,9 @@
 # MDK for Pinedra Collection
 
-The **0.1.0** release candidate is under review in [Collection PR #102](https://github.com/pinedra-collection/collection/pull/102).
+MDK **0.1.0** merged in [Collection PR #102](https://github.com/pinedra-collection/collection/pull/102).
+[PR #107](https://github.com/pinedra-collection/collection/pull/107) switched Collection 0.42.0
+to plain Git and the upstream MDK SDL repository. The game description still
+credits Andrea Bogazzi and links to the MiSTer fork.
 The [contribution](pinedra-collection.patch) is a consolidated Git diff against
 [pinedra-collection/collection at dfb70e5](https://github.com/pinedra-collection/collection/tree/dfb70e501289f6ad147c528a38f97f7a67e88361).
 It follows the [contribution guide](https://github.com/pinedra-collection/collection/blob/main/CONTRIBUTING.md).
@@ -8,10 +11,12 @@ Keep this backup repository separate from the Collection pull request.
 
 ## Source and packaging
 
-Both builds fetch MDK SDL from [asturur/mdk-sdl](https://github.com/asturur/mdk-sdl)
-at `367cc6fcddf34de3195a0ece71a010deb06820fd`. The fork retains the commit as
-`mdk-mister-base-367cc6fc`. Both recipes use `gh repo clone --no-upstream` to
-avoid fetching the parent. The Collection tile and catalogue link to the fork.
+The standalone build and this backup's Collection recipe use
+[asturur/mdk-sdl](https://github.com/asturur/mdk-sdl), a fork of
+[nautilusbits/mdk-sdl](https://github.com/nautilusbits/mdk-sdl).
+Both repositories contain the pinned commit `367cc6fcddf34de3195a0ece71a010deb06820fd`.
+The fork tags it as `mdk-mister-base-367cc6fc`. The Collection recipe uses
+`git clone --no-checkout` over public HTTPS. The standalone setup still uses GitHub CLI.
 Collection applies eight patches, including the MiSTer renderer and window layer.
 
 The private backup includes [the source snapshot](../upstream/README.md), standalone
@@ -37,7 +42,8 @@ PND_NO_COLLECTION=1 JOBS=6 bash build.sh ../collection-work mdk
 (cd ../collection-work && tar czf mdk-mister.tar.gz mdk-mister)
 ```
 
-The build uses Docker, GitHub CLI, Git, curl and GNU sha256sum. The top-level
+The example uses GitHub CLI to obtain Collection. The build itself uses
+Docker, Git, curl and GNU sha256sum. The top-level
 script checks the developer bundle against runtime.lock. The port verifies the
 Linux Zig 0.16.0 wheel for amd64 or arm64, then builds offline in pinedra-arm.
 The package is a **title artifact**, not a full Collection update. Config,
@@ -47,7 +53,7 @@ To refresh this backup after committing changes to the Collection branch, run fr
 the backup root
 
 ```bash
-git -C build/collection diff --full-index --binary dfb70e501289f6ad147c528a38f97f7a67e88361 HEAD > release/pinedra-collection.patch
+git -C build/collection-main diff --full-index --binary dfb70e501289f6ad147c528a38f97f7a67e88361 HEAD > release/pinedra-collection.patch
 bash scripts/check-collection.sh
 ```
 
@@ -66,7 +72,10 @@ checks that Start still pauses. Physical button testing with a mapped USB
 DualShock 4 is pending.
 
 - Replaying the patch against the pinned base reproduced the tree at
-  Collection commit `3dc300b` (`5ffe95f67df8ca5ef28669a53488432e12cea19c`).
+  Collection commit `7722457` (`e944ef273d27798de28625d40215599ff91c2cc7`).
+- A fresh build with runtime 0.5.82 used a local Git mirror of the public
+  fork with GitHub CLI absent from PATH and credential prompts disabled.
+  The ARM executable matched the one tested on MiSTer byte for byte.
 - Both MiSTer builds exclude the desktop HD generator and HTTP clients.
   The Collection build and standalone package tests scan the executable for
   libcurl, the upscaler and download commands. The offline ARM capture runner
@@ -95,17 +104,14 @@ DualShock 4 is pending.
 - Collection's game-data and size checks passed. Gitleaks v8.18.4 found no secrets
   in the local Collection history. See PR #102 for the current CI results.
 
-## Before merging
+## Remaining hardware checks
 
-1. Confirm the version and CI results. The release installer process guard changes
-   `release/install.sh`, so CI plans the full ARM matrix. Maintainer approval is
-   needed for shared files under the current folder rules.
-2. Repeat hardware testing on a MiSTer. The board reported Collection 20261217d,
+1. Repeat hardware testing on a MiSTer. The board reported Collection 20261217d,
    driver 0.5.81 and Pinedra core 1.6.3. The temporary executable's checksum passed.
    SSH then disconnected and the board returned at MENU with reset uptime.
    The cause is unknown. No rendered frame was confirmed for this artifact.
-3. On a test installation with the new Config and launcher, check installation
+2. On a test installation with the new Config and launcher, check installation
    from the GOG setup, the catalogue picture, music, controller, normal exit and
    relaunch. Check New Game at level 6, HDMI mode changes, the 30/60 cap,
-   settings persistence and 640 × 480 interlaced CRT output. Record actual
-   results in the PR before merge. Earlier standalone tests cover a different package.
+   settings persistence and 640 × 480 interlaced CRT output. Earlier standalone
+   tests cover a different package.

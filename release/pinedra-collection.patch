@@ -1,27 +1,34 @@
 diff --git a/NOTICE.md b/NOTICE.md
-index 8bade0a0a941e13f5ccba3f2117858e300ecabde..e6b4990fc1e85ac086ecfd29cac4308de088d3a6 100644
+index 8bade0a0a941e13f5ccba3f2117858e300ecabde..79ded4d7cefd119aab2c31c7418e092f73fc9220 100644
 --- a/NOTICE.md
 +++ b/NOTICE.md
 @@ -23,6 +23,7 @@ folder. The patches are changes to those projects and are under the same licence
  | Cave Story | NXEngine-evo | github.com/nxengine/nxengine-evo | GPL 3 |
  | GLExcess | GLExcess 1.0, with freeglut 2.8.1's shapes | glexcess.com | GPL 2; freeglut: X11 licence |
  | Voodoo Lights | Sérgio Duarte's screensaver of 1997, its sources as released | discmaster.textfiles.com (the CD "The Best of Down Under Games") | as stated there |
-+| MDK | MDK SDL with the MiSTer port | github.com/asturur/mdk-sdl (fork of nautilusbits/mdk-sdl) | GPL-3.0 |
++| MDK | MDK SDL with the MiSTer port | github.com/nautilusbits/mdk-sdl (built from the github.com/asturur/mdk-sdl fork) | GPL 3 |
  | Homeworld | Gardens of Kadesh, the HomeworldSDL fork of Relic's source | gitlab.com/gardens-of-kadesh/gardens-of-kadesh | Relic End-User License Agreement (non-commercial use only), MIT on top for contributed code |
  | Homeworld's cutscenes | FFmpeg 7.1.1 (Bink's demuxer and decoders, libswscale; shared libraries in the package's lib/) | ffmpeg.org | LGPL 2.1 or later |
  | The music player's visualizer | projectM 2.2.1 and its presets | github.com/projectM-visualizer/projectm | LGPL 2.1 (the presets come with projectM; their individual authors' terms are not all stated) |
 diff --git a/ports/README.md b/ports/README.md
-index 8bdfffc2b70c365c49553647b9db33e0fa378ca4..455878f96171b0c71c432a349d3ff7156bf295cd 100644
+index 8bdfffc2b70c365c49553647b9db33e0fa378ca4..7d3f362363b535926610abac9202fd61c67ceb86 100644
 --- a/ports/README.md
 +++ b/ports/README.md
 @@ -36,6 +36,7 @@ installs it.
  | [Abuse](abuse/) (`abuse`) | `abuse` | metinc/abuse 1.0.9 (`fc0aa17`) | Get the game downloads the data from the upstream release |
  | Tyrian (`tyrian`) | `tyrian` | OpenTyrian (commit `26e40a2`) | freeware: Get the game downloads Tyrian 2.1, or your copy of Tyrian 2000 (GOG) |
  | Voodoo Lights (`voodoo-lights`) | `voodoo-lights` | Voodoo Lights 1997 (its sources as released), a Glide shim of ours. | the author's textures: Get the game downloads them from the CD's archive |
-+| [MDK](mdk/) (`mdk`) | `mdk` | [MDK SDL](https://github.com/asturur/mdk-sdl) (`367cc6fc`) with MiSTer patches | your copy (GOG setup or installed game folder) |
++| [MDK](mdk/) (`mdk`) | `mdk` | [MDK SDL](https://github.com/nautilusbits/mdk-sdl) (`367cc6fc`) from [asturur's fork](https://github.com/asturur/mdk-sdl) with MiSTer patches | your copy (GOG setup or installed game folder) |
  | [Homeworld](homeworld/) (`homeworld`) | `homeworld` | Gardens of Kadesh (commit `0b843e9a`) | your copy (the Homeworld Remastered Collection's classic game, or a CD version at 1.05) |
  
  The music player's visualizer is in `projectm` (projectM 2.2.1, `v2.2.1`).
+diff --git a/ports/config/VERSION b/ports/config/VERSION
+index 72a8a6313bb9fb202dfa619eba0f15496a16d1d3..787ffc30a8160dcd0e6c72f8663d1924fb13088b 100644
+--- a/ports/config/VERSION
++++ b/ports/config/VERSION
+@@ -1 +1 @@
+-0.41.0
++0.42.0
 diff --git a/ports/config/art.c b/ports/config/art.c
 index 5365d52ae0bf2591dfe004344408a3dd26f424e1..fc020613035d72575df3f9cd3747875f7be24533 100644
 --- a/ports/config/art.c
@@ -35,7 +42,7 @@ index 5365d52ae0bf2591dfe004344408a3dd26f424e1..fc020613035d72575df3f9cd3747875f
  #include "overlay/art_recipes.inc"
  #endif
 diff --git a/ports/config/config.c b/ports/config/config.c
-index 14e9e0002e8369e0249f6fe6149672807c1d6342..e66a2ec909ee2b31d5059349e4ab943c5ad7ffc9 100644
+index 14e9e0002e8369e0249f6fe6149672807c1d6342..303d30a9e858786c55bc2347f2e282f90e5f3a26 100644
 --- a/ports/config/config.c
 +++ b/ports/config/config.c
 @@ -221,6 +221,8 @@ static const game GAMES[] = {
@@ -93,7 +100,7 @@ index 14e9e0002e8369e0249f6fe6149672807c1d6342..e66a2ec909ee2b31d5059349e4ab943c
                  "runs at 35 frames a second, so a Frame rate of 70 fps scrolls smoothest if your screen takes it." },
 +    { "mdk", "Shiny Entertainment's 1997 third-person shooter. Guide Kurt Hectic through six minecrawlers "
 +             "with a ribbon parachute and a helmet-mounted sniper rifle. "
-+             "Ported to Mister by Andrea Bogazzi using Pinedra GPU. "
++             "Ported to MiSTer by Andrea Bogazzi using Pinedra GPU. "
 +             "Set resolution, FPS cap and filtering in Options > Video. "
 +             "https://github.com/asturur/mdk-sdl" },
  #ifdef PND_OVERLAY
@@ -498,15 +505,16 @@ index 0000000000000000000000000000000000000000..002b9af279ae16c06cd55d332e62702c
 +SOFTWARE.
 diff --git a/ports/mdk/README.md b/ports/mdk/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..10a8d3196bf2c9a1a8b6ebc070c60d86cbba1ddc
+index 0000000000000000000000000000000000000000..da26e382058c6bc495fc56153d923b723abcc4a0
 --- /dev/null
 +++ b/ports/mdk/README.md
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,72 @@
 +# MDK
 +
-+Shiny Entertainment's 1997 game through the
-+[MiSTer fork of MDK SDL](https://github.com/asturur/mdk-sdl),
-+originally by Marek Draškaba. The ARM CPU runs the game and
++Shiny Entertainment's 1997 game through
++[MDK SDL](https://github.com/nautilusbits/mdk-sdl),
++originally by Marek Draškaba, with the MiSTer port as patches in this
++folder. The ARM CPU runs the game and
 +Pinedra draws the scene. The Collection launcher uses the shared runtime.
 +
 +## Install and play
@@ -560,12 +568,12 @@ index 0000000000000000000000000000000000000000..10a8d3196bf2c9a1a8b6ebc070c60d86
 +
 +## Build
 +
-+From the Collection root, with Docker, Git, curl and an authenticated GitHub CLI,
++From the Collection root, with Docker, Git and curl,
 +run `PND_NO_COLLECTION=1 ./build.sh work mdk`. The output is `work/mdk-mister/`.
-+The recipe exports MDK SDL at `367cc6fcddf34de3195a0ece71a010deb06820fd`.
-+The fork preserves that revision as `mdk-mister-base-367cc6fc`. The build
-+clones only the fork and applies the patches here. It uses Zig 0.16.0
-+inside pinedra-arm for C++20 and links
++The recipe clones [asturur's public fork](https://github.com/asturur/mdk-sdl)
++with Git and applies the patches here to an export of upstream commit
++`367cc6fcddf34de3195a0ece71a010deb06820fd`. The fork tags that commit as
++`mdk-mister-base-367cc6fc`. It uses Zig 0.16.0 inside pinedra-arm for C++20 and links
 +against the SDL2 and GL interfaces pinned by Collection's runtime.lock.
 +
 +The platform and audio patches adapt SDL3 calls to SDL2. The render patch adds
@@ -597,10 +605,10 @@ index 0000000000000000000000000000000000000000..3304db6c38ccb259c5952d7c07cae329
 +set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex_a9")
 diff --git a/ports/mdk/build.sh b/ports/mdk/build.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..225a28794a2c7980f0397f806f3ed79085b89775
+index 0000000000000000000000000000000000000000..b3e15ba95d49cebbe90f60e17b21a9640c9fc6c9
 --- /dev/null
 +++ b/ports/mdk/build.sh
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,64 @@
 +#!/bin/bash
 +# MDK SDL for the Collection runtime. Only the player's data is needed on the card.
 +set -euo pipefail
@@ -631,14 +639,12 @@ index 0000000000000000000000000000000000000000..225a28794a2c7980f0397f806f3ed790
 +fi
 +echo "$sha  $W/$wheel" | sha256sum -c --quiet
 +
-+if [ ! -d "$W/mdk-sdl-asturur/.git" ]; then
-+    gh repo clone asturur/mdk-sdl "$W/mdk-sdl-asturur" --no-upstream -- --no-checkout
-+fi
++[ -d "$W/mdk-sdl/.git" ] || git clone -q --no-checkout https://github.com/asturur/mdk-sdl.git "$W/mdk-sdl"
 +# Apply patches to an export. Never clean a developer's checkout.
 +D=$(mktemp -d "$W/mdk-build.XXXXXX")
 +trap 'rm -rf "$D"' EXIT
 +mkdir "$D/mdk-sdl"
-+git -C "$W/mdk-sdl-asturur" archive "$PIN" | tar xf - -C "$D/mdk-sdl"
++git -C "$W/mdk-sdl" archive "$PIN" | tar xf - -C "$D/mdk-sdl"
 +for patch in "$HERE"/*.patch; do
 +    (cd "$D/mdk-sdl" && GIT_CEILING_DIRECTORIES="$D" git apply --no-index "$patch")
 +done
