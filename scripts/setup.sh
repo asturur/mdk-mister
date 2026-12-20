@@ -6,8 +6,17 @@ source scripts/versions.sh
 checkout_upstream() {
     local repo=$1 dir=$2 rev=$3
     if [ ! -e "$dir" ]; then
-        gh repo clone "$repo" "$dir" --no-upstream -- --no-checkout
+        if [[ $repo == "$MDK_REPO" ]]; then
+            git clone --branch main --single-branch --no-checkout "https://github.com/$repo.git" "$dir"
+        else
+            git clone --no-checkout "https://github.com/$repo.git" "$dir"
+        fi
         git -C "$dir" switch --detach "$rev"
+    fi
+    # Older local worktrees may already carry the port on a development branch.
+    if [[ $repo == "$MDK_REPO" && -d $dir/.git && $(git -C "$dir" branch --show-current) == pinedra-mister ]] &&
+       git -C "$dir" merge-base --is-ancestor "$rev" HEAD; then
+        return 0
     fi
     if [ ! -e "$dir/.git" ] || [ "$(git -C "$dir" rev-parse HEAD)" != "$rev" ]; then
         echo "Expected $repo at $rev in $dir. Existing files were left in place." >&2
@@ -36,7 +45,9 @@ mkdir -p .tools
 sdk=pinedra-sdk-$SDK_VERSION
 archive=$sdk.tar.gz
 if [ ! -f ".tools/$archive" ]; then
-    gh release download "v$SDK_VERSION" -R catallo/pinedra-driver --pattern "$archive" --dir .tools
+    curl -fsSL --retry 3 "https://github.com/catallo/pinedra-driver/releases/download/v$SDK_VERSION/$archive" -o ".tools/$archive.part"
+    (cd .tools && printf '%s  %s\n' "$SDK_SHA256" "$archive.part" | shasum -a 256 -c -)
+    mv ".tools/$archive.part" ".tools/$archive"
 fi
 (cd .tools && printf '%s  %s\n' "$SDK_SHA256" "$archive" | shasum -a 256 -c -)
 if [ ! -d ".tools/$sdk" ]; then

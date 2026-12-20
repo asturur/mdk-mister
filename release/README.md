@@ -15,11 +15,12 @@ The standalone build and this backup's Collection recipe use
 [asturur/mdk-sdl](https://github.com/asturur/mdk-sdl), a fork of
 [nautilusbits/mdk-sdl](https://github.com/nautilusbits/mdk-sdl).
 Both repositories contain the pinned commit `367cc6fcddf34de3195a0ece71a010deb06820fd`.
-The fork tags it as `mdk-mister-base-367cc6fc`. The Collection recipe uses
-`git clone --no-checkout` over public HTTPS. The standalone setup still uses GitHub CLI.
-Collection applies eight patches, including the MiSTer renderer and window layer.
+The fork tags it as `mdk-mister-base-367cc6fc`.
+[Collection PR #119](https://github.com/pinedra-collection/collection/pull/119)
+and this backup clone only the fork's clean `main` branch over public HTTPS.
+Collection applies eight MiSTer patches to a temporary export of the pinned commit.
 
-The private backup includes [the source snapshot](../upstream/README.md), standalone
+The backup includes [the source snapshot](../upstream/README.md), standalone
 port and this complete Collection change. No engine tree, SDK, executable, game
 files, music or artwork goes into the Collection repository. Its installer
 identifies the player's GOG setup or installed folders. It sources the picture
@@ -63,6 +64,11 @@ The port's copies of the game sources are GPLv3. New Collection integration
 files follow the repository's MPL 2.0 licensing.
 
 ## Local verification
+
+The MDK 0.1.1 recipe matches the title directory in
+[PR #119 at d70e2c3](https://github.com/pinedra-collection/collection/tree/d70e2c35a114a0526916d383080cee934cf67e85/ports/mdk).
+The [scope measurements](../results/sniper-scope.md) cover the standalone
+and Collection executables, including three simultaneous bullet cameras.
 
 [Collection commit 92eba96](https://github.com/asturur/collection/commit/92eba96a2ee1336e861b52b788cbff90da0d2c99)
 uses only MiSTer player one through Pinedra SDL2. The ARM input test opens two

@@ -21,6 +21,18 @@ def check(scene):
     if np.any(frames.max(axis=(1, 2, 3)) == frames.min(axis=(1, 2, 3))):
         raise ValueError(f"{scene} has a blank frame")
 
+    if scene.name == "rounds":
+        # All three cameras watch the burst during this capture. Sample the
+        # interior so the artwork around an empty window cannot pass the test.
+        height, width = frames.shape[1:3]
+        scale = height / 480
+        for x, y in ((162, 105), (318, 95), (474, 105)):
+            cx, cy = round(width / 2 + (x - 320) * scale), round(y * scale)
+            dx, dy = round(45 * scale), round(20 * scale)
+            for i, crop in enumerate(frames[:, cy-dy:cy+dy, cx-dx:cx+dx]):
+                if len(np.unique(crop.reshape(-1, 3), axis=0)) < 32:
+                    raise ValueError(f"{scene} frame {i} has an empty bullet camera at {cx},{cy}")
+
     # A bright or dark single-frame excursion that then returns to the
     # previous colour. Motion and scripted effects can also produce these.
     before, mid, after = frames[:-2], frames[1:-1], frames[2:]

@@ -12,7 +12,7 @@ shift
 exec 9>/tmp/mdk-session.lock
 flock -n 9 || { echo "MDK session already active"; exit 1; }
 if pidof mdk-mister >/dev/null; then echo "MDK already running"; exit 1; fi
-mgl="/media/fat/_Other/$name.mgl"
+mgl="/media/fat/mdk/core/$mode.mgl"
 test -s "$mgl" || { echo "Missing $mgl"; exit 1; }
 for f in core/PinedraMDK.rbf "$mode.sh" mdk-mister game-data/TRAVERSE/TRAVSPRT.BNI; do
     test -s "$f" || { echo "Missing /media/fat/mdk/$f"; exit 1; }

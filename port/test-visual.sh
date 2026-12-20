@@ -12,7 +12,7 @@ out=$(mktemp -d "$PWD/build/board/visual.XXXXXX")
 echo "$out"
 if [ "$#" = 0 ]; then set -- 7 3 8 4 5 6; fi
 for scene in "$@"; do
-    case "$scene" in 3|4|5|6|7|8|menu|sniper|fall|dive|stream|keep|intro|fire|exit) ;; *) exit 2 ;; esac
+    case "$scene" in 3|4|5|6|7|8|menu|sniper|rounds|fall|dive|stream|keep|intro|fire|exit) ;; *) exit 2 ;; esac
     case " ${seen:-} " in *" $scene "*) echo "Duplicate scene $scene" >&2; exit 2 ;; esac
     seen="${seen:-} $scene"
 done
@@ -36,6 +36,7 @@ ssh -S "$socket" -o BatchMode=yes -o ConnectTimeout=8 root@"$host" "expected=$ha
         case "$scene" in
             menu) set -- --menu ;;
             sniper) set -- --level=7 --sniper ;;
+            rounds) set -- --level=3 --at=0,120,138.2,75.5 --sniper=1,9 --fire --trace; wait=1.85 ;;
             fall) set -- --fall=7; wait=6 ;;
             dive) set -- --fall=7; wait=9 ;;
             stream) set -- --stream=7 ;;

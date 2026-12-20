@@ -11,7 +11,7 @@ export GIT_CEILING_DIRECTORIES="$root/build"
 cd "$work"
 git apply --no-index --whitespace=nowarn --include='ports/mdk/*' "$root/release/pinedra-collection.patch"
 grep -Fx "PIN=$MDK_REV" ports/mdk/build.sh
-grep -F 'git clone ' ports/mdk/build.sh | grep -F -- "--no-checkout https://github.com/$MDK_REPO.git "
+grep -F 'git clone ' ports/mdk/build.sh | grep -F -- "--branch main --single-branch --no-checkout https://github.com/$MDK_REPO.git "
 for row in '+| MDK |' '+| [MDK](mdk/)'; do
     grep -F "$row" "$root/release/pinedra-collection.patch" |
         grep -F 'github.com/nautilusbits/mdk-sdl' | grep -F "github.com/$MDK_REPO"

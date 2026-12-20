@@ -2,7 +2,28 @@
 
 The Level 3 capture comes from an ARM run using the local GOG data. The Verilator replay matched all 153,600 framebuffer words and 6,402 tile references against the model. This checks the GPU packet stream. It does not compare the picture with the desktop renderer.
 
+### Mission transitions
+
+The [ARM transition test](port/test-transition.sh) runs as part of `bash port/test-game.sh`.
+It triggers mission 1's ending with `--level=7 --event=1`, advances the stream and
+score screens, saves before mission 2, completes freefall and loads LEVEL6. It
+then saves in the level and verifies two quick loads against the snapshot hash.
+The test uses temporary saves, Easy difficulty and a 256 MiB Docker limit.
+
+The camera and script callbacks used to keep each other alive, and the game
+held the previous viewer while loading its replacement. In ARM emulation,
+five quick loads of LEVEL7 in one process peaked at about 440 MiB RSS before
+the fix and 166 MiB after. In a separate run with a 220 MiB container limit
+the original process exited with status 137 during LEVEL6 loading. The patched
+process reached gameplay. These limits reproduce memory pressure in emulation.
+The cause of the reported crash on the player's board remains unconfirmed.
+
 ### Board measurements
+
+The [sniper scope measurements](results/sniper-scope.md) compare uncapped
+rendering at all seven resolutions and isolate the cost of each bullet camera.
+The [scissor reproducer](scripts/check-scissor.py) shows why the renderer
+preserves the top-left corner of the main view.
 
 The [Video menu tests](results/video-modes.txt) cycled through all seven HDMI resolutions and switched from 4:3 to 16:9 while paused. After resuming, the final 90 intervals averaged 59.97 swaps/s. The menu at 720 × 540 and the 1280 × 720 walk both averaged 29.99 swaps/s with the 30 fps cap. The CRT profile kept a 640 × 480 buffer and retained the saved 960 × 540 HDMI choice when changing the cap. The launcher clears both PND_HZ and PND_VSYNC because either can override the swap interval requested by SDL.
 
@@ -47,7 +68,7 @@ Set `MISTER_HOST` and `MISTER_SSH_SOCKET` as described in the [README](README.md
 bash port/build.sh
 bash port/test-depth.sh
 bash port/test-visual.sh 7 3 8 4 5 6
-bash port/test-visual.sh intro fire keep exit fall dive stream menu sniper
+bash port/test-visual.sh intro fire keep exit fall dive stream menu sniper rounds
 python3 port/check-visual.py build/board/visual.XXXXXX
 ```
 

@@ -5,6 +5,8 @@
 #include "pinedra_gl.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <tuple>
 #ifdef MDK_CPU_BENCH
@@ -60,10 +62,38 @@ struct Renderer::Inset {
     InsetContent content;
     InsetLayer layer;
     Queue items;
+
+    // The loaded rounds occupy only a corner of the inset and move as the
+    // clip reloads. Bound their depth clear without changing the viewport.
+    RectangleF depthBounds(const std::vector<std::vector<Vertex>>& buffers, int w, int h) const
+    {
+        const RectangleF full(0,0,w,h);
+        if (content != InsetContent::Own || layer != InsetLayer::OverCanvas) return full;
+        float left=w, right=0, bottom=h, top=0;
+        for (const auto& d : items) {
+            const auto& mesh = buffers.at(d.mesh);
+            if (d.first < 0 || d.count < 0 || size_t(d.first) + d.count > mesh.size()) return full;
+            const auto transform = d.world * view.ViewProjection;
+            for (int i=0; i<d.count; ++i) {
+                const auto p = Vector4::Transform(mesh[d.first+i].Position,transform);
+                if (!(p.W > 0)) return full;
+                float x = (1 + p.X/p.W)*(.5f*w), y = (1 + p.Y/p.W)*(.5f*h);
+                if (!std::isfinite(x) || !std::isfinite(y)) return full;
+                left = std::min(left,x);
+                right = std::max(right,x);
+                bottom = std::min(bottom,y);
+                top = std::max(top,y);
+            }
+        }
+        const auto bounds = RectangleF::FromLTRB(std::floor(left)-2,std::floor(bottom)-2,
+                                                 std::ceil(right)+2,std::ceil(top)+2);
+        return RectangleF::Intersect(full,bounds);
+    }
 };
 
 struct Renderer::PinedraState {
     Queue scene;
+    RectangleF sceneClip;
     std::vector<std::unique_ptr<Inset>> insets;
     std::map<Key, GLuint> cache;
     std::vector<uint> colours;
@@ -141,24 +171,42 @@ struct Renderer::PinedraState {
         else if (v.Uv.X-u < -.5f) v.Uv.X += 1.f;
     }
     std::vector<Vertex> projected;
-    void skyGrid(const Render::Panorama& p, const View& view)
+    std::vector<uint16_t> skyIndices;
+    void skyGrid(const Render::Panorama& p, const View& view, Vector2 hidden = {})
     {
         const auto m = view.Camera ? view.Camera->SkyDirections() : view.ClipToDirection;
         // Interpolate the angular map on a screen grid. Unwrap each cell locally
         // so triangles straddling +/- pi never sample the panorama backwards.
         constexpr int nx=20, ny=15;
-        std::array<Vertex,nx+1> last;
+        // A cell can add at most three wrapped copies to the shared grid.
+        static_assert((nx+1)*(ny+1) + 3*nx*ny <= UINT16_MAX);
+        // Skip whole columns and rows behind the scope, preserving the
+        // original grid vertices of every cell that touches the opening.
+        const int firstX = int(hidden.X * nx);
+        const int lastY = ny - int(hidden.Y * ny);
+        std::array<uint16_t,nx+1> last;
         projected.clear();
-        projected.reserve(nx*ny*6);
-        for (int y=0; y<=ny; ++y) {
-            Vertex left,upperLeft;
-            for (int x=0; x<=nx; ++x) {
+        projected.reserve((nx+1)*(ny+1));
+        skyIndices.clear();
+        skyIndices.reserve(nx*ny*6);
+        for (int y=0; y<=lastY; ++y) {
+            uint16_t left=0,upperLeft=0;
+            for (int x=firstX; x<=nx; ++x) {
                 Vector3 pos(2.f*x/nx-1,2.f*y/ny-1,1);
-                Vertex pt(pos,angular(Vector3::Transform(pos,m),p,0,1));
-                if (x && y) {
-                    auto a=upperLeft, b=last[x], c=left;
-                    unwrap(a,pt.Uv.X); unwrap(b,pt.Uv.X); unwrap(c,pt.Uv.X);
-                    projected.insert(projected.end(),{a,b,pt,a,pt,c});
+                const auto uv = angular(Vector3::Transform(pos,m),p,0,1);
+                const auto pt = uint16_t(projected.size());
+                projected.emplace_back(pos,uv);
+                if (x > firstX && y) {
+                    // Share grid points except where a cell wraps around the panorama seam.
+                    auto corner = [&](uint16_t i) {
+                        auto v = projected[i];
+                        unwrap(v,uv.X);
+                        if (v.Uv.X == projected[i].Uv.X) return i;
+                        projected.push_back(v);
+                        return uint16_t(projected.size()-1);
+                    };
+                    auto a=corner(upperLeft), b=corner(last[x]), c=corner(left);
+                    skyIndices.insert(skyIndices.end(),{a,b,pt,a,pt,c});
                 }
                 if (y) upperLeft=last[x];
                 last[x]=left=pt;
@@ -166,10 +214,11 @@ struct Renderer::PinedraState {
         }
     }
 
-    void sky(const std::vector<Image>& images, const Render::Panorama& p, const View& view, RenderStats& stats)
+    void sky(const std::vector<Image>& images, const Render::Panorama& p, const View& view, RenderStats& stats,
+             Vector2 hidden = {})
     {
         panoramaTexture(images,p,false);
-        skyGrid(p,view);
+        skyGrid(p,view,hidden);
         glDisable(GL_CULL_FACE);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
@@ -181,9 +230,9 @@ struct Renderer::PinedraState {
         glVertexPointer(3,GL_FLOAT,sizeof(Vertex), &v->Position);
         glTexCoordPointer(2,GL_FLOAT,sizeof(Vertex), &v->Uv);
         glColorPointer(4,GL_UNSIGNED_BYTE,sizeof(Vertex), &v->Colour);
-        glDrawArrays(GL_TRIANGLES,0,int(projected.size()));
+        glDrawElements(GL_TRIANGLES,int(skyIndices.size()),GL_UNSIGNED_SHORT,skyIndices.data());
         ++stats.DrawCalls;
-        stats.Triangles += int(projected.size()/3);
+        stats.Triangles += int(skyIndices.size()/3);
     }
 
     void bind(const std::vector<Image>& images, const Material& m, int frame)
@@ -436,6 +485,8 @@ void Renderer::DrawLines(int mesh, int first, int count, const Material& m)
     q.push_back({mesh, first, count, m, 0, {}, Primitive::Lines, Band});
 }
 
+void Renderer::ClipScene(RectangleF area) { _state->sceneClip = area; }
+
 void Renderer::BeginInset(const View& view, RectangleF area, InsetContent content, InsetLayer layer)
 {
     _open = _state->insets.emplace_back(std::make_unique<Inset>(Inset{view,area,content,layer,{}})).get();
@@ -481,7 +532,13 @@ void Renderer::Present(const View& view, Vector4 clear, const std::optional<std:
 #ifdef MDK_CPU_BENCH
     if (screenshot) {
         const auto* sky = Panorama && Backdrop == Render::Backdrop::Sky ? &*Panorama : nullptr;
-        if (sky) _state->skyGrid(*sky,view);
+        if (sky) {
+            _state->skyGrid(*sky,view);
+            std::vector<Vertex> expanded;
+            expanded.reserve(_state->skyIndices.size());
+            for (auto i : _state->skyIndices) expanded.push_back(_state->projected[i]);
+            _state->projected.swap(expanded);
+        }
         Software::measure(view,clear,_state->scene,_buffers,_textures,sky,_state->projected,
                           _state->insets.size(),*screenshot);
     }
@@ -595,11 +652,14 @@ void Renderer::Present(const View& view, Vector4 clear, const std::optional<std:
             const int x = int(a.X*scale), y = int(_targetHeight - a.Bottom()*scale);
             const int w = int(std::ceil(a.Width*scale)), h = int(std::ceil(a.Height*scale));
             if (w <= 0 || h <= 0) continue;
+            const auto bounds = inset->depthBounds(_buffers,w,h);
+            if (bounds.IsEmpty()) continue;
             glViewport(x,y,w,h);
-            glScissor(x,y,w,h);
+            glScissor(x+int(bounds.X),y+int(bounds.Y),int(bounds.Width),int(bounds.Height));
             glEnable(GL_SCISSOR_TEST);
             glDepthMask(GL_TRUE);
             glClear(GL_DEPTH_BUFFER_BIT);
+            glScissor(x,y,w,h);
             if (inset->content == InsetContent::Scene && Panorama)
                 _state->sky(_textures,*Panorama,inset->view,_stats);
             render(inset->content == InsetContent::Scene ? _state->scene : inset->items, inset->view, false);
@@ -607,9 +667,24 @@ void Renderer::Present(const View& view, Vector4 clear, const std::optional<std:
             glViewport(0,0,_targetWidth,_targetHeight);
         }
     };
+    // Pinedra interpolates from the top left of each clipped triangle's
+    // bounds. Keep that origin fixed to preserve texture and depth rounding.
+    const auto clip = _state->sceneClip;
+    const bool clipped = !clip.IsEmpty() && Backdrop != Render::Backdrop::Keep;
+    Vector2 hidden{};
+    if (clipped) {
+        const float scale = _targetHeight / CanvasHeight;
+        hidden = {std::max(0.f,clip.Left()*scale-2)/_targetWidth,
+                  std::max(0.f,clip.Top()*scale-2)/_targetHeight};
+        const int right = int(std::ceil(clip.Right()*scale))+2;
+        const int bottom = int(std::ceil(clip.Bottom()*scale))+2;
+        glScissor(0,_targetHeight-bottom,right,bottom);
+        glEnable(GL_SCISSOR_TEST);
+    }
     if (Panorama && Backdrop == Render::Backdrop::Sky)
-        _state->sky(_textures,*Panorama,view,_stats);
+        _state->sky(_textures,*Panorama,view,_stats,hidden);
     render(_state->scene, view, false);
+    if (clipped) glDisable(GL_SCISSOR_TEST);
     insets(InsetLayer::UnderCanvas);
     render(_state->scene, view, true);
     insets(InsetLayer::OverCanvas);
@@ -619,6 +694,7 @@ void Renderer::Present(const View& view, Vector4 clear, const std::optional<std:
     _stats.GpuWait = std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-start).count();
 #endif
     _state->scene.clear();
+    _state->sceneClip = {};
     _state->insets.clear();
     _open = nullptr;
     Band = DepthBand::Front;

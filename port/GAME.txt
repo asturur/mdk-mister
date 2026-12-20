@@ -1,16 +1,15 @@
 MDK on MiSTer · development build
 ================================
 
-Extract the package to /media/fat, keeping the mdk and _Other
+Extract the package to /media/fat, keeping the mdk, pinedra and _Pinedra Collection
 folders together. Put your own TRAVERSE, MISC, STREAM and FALL3D folders
 under /media/fat/mdk/game-data. Save games and settings go to mdk/user.
 This package contains no retail data.
 
-Other contains MDK HDMI and MDK CRT. The MGLs only load the FPGA core.
-To start the ARM game, use /media/fat/mdk/start-game.sh hdmi or
-/media/fat/mdk/start-game.sh crt from an external integration or SSH.
-Each command loads the matching profile if needed. No boot hook,
-background watcher or Scripts entry is installed.
+Select MDK HDMI or MDK CRT in Pinedra Collection. Its launcher
+reads pinedra/cores.d/mdk.txt and starts the game automatically.
+For standalone use, run /media/fat/mdk/start-game.sh hdmi or
+/media/fat/mdk/start-game.sh crt to use the bundled SDK core.
 
 Open Options > Video in the main menu or while paused. Use Left,
 Right or Accept to change a setting. Changes are saved automatically.

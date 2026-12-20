@@ -69,7 +69,7 @@ index eff07dfbb3bca06dc29d82581e2b77c354ca71d4..7452fc1cf9a6c3b6eb538152c3338da8
      if (auto exportTo = get("export-assets"))
      {
 diff --git a/src/engine/audio/AudioDevice.cpp b/src/engine/audio/AudioDevice.cpp
-index de871b91528a7f3a1d166de513cb19226b34dd14..ac4d5b0918bd52ac27f131d52bf94a8e8fc4c224 100644
+index de871b91528a7f3a1d166de513cb19226b34dd14..8af530276dcfbb9656bac9b0df6c0a61ea2d39f2 100644
 --- a/src/engine/audio/AudioDevice.cpp
 +++ b/src/engine/audio/AudioDevice.cpp
 @@ -2,7 +2,11 @@
@@ -154,15 +154,14 @@ index de871b91528a7f3a1d166de513cb19226b34dd14..ac4d5b0918bd52ac27f131d52bf94a8e
      }
  
      // The music bus, filtered (one-pole low-pass), into the mix; then the volumes.
-@@ -269,24 +296,37 @@ namespace Mdk::Engine::Audio
+@@ -269,24 +296,76 @@ namespace Mdk::Engine::Audio
      {
          auto& sound = *voice.Sound;
          auto step = voice.Pitch * static_cast<float>(sound.SampleRate()) / OutputRate;
 +        const int length = sound.Frames();
 +        if (length <= 0) return false;
 +#ifdef MDK_PINEDRA
-+        // The game's distant loops can occupy all 64 voices. Advance inaudible
-+        // sounds below one 16-bit sample, preserving pitch and loop position.
++        // Advance inaudible sounds below one 16-bit sample, preserving pitch and loop position.
 +        if (std::abs(voice.Gain) < 1.f / 32768.f) {
 +            voice.Position += double(step) * frames;
 +            if (voice.Position < length) return true;
@@ -174,6 +173,46 @@ index de871b91528a7f3a1d166de513cb19226b34dd14..ac4d5b0918bd52ac27f131d52bf94a8e
          auto far = MathF::Pow(10.f, -PanRangeDb * Math::Abs(voice.Pan) / 20.f);
          auto left = voice.Gain * (voice.Pan > 0.f ? far : 1.f);
          auto right = voice.Gain * (voice.Pan < 0.f ? far : 1.f);
++#ifdef MDK_PINEDRA
++        // Interpolate mono PCM once, then pan. A float step of at least 2^-9
++        // fits exactly in 32 fractional bits. Keep the sum below 2^21 so the
++        // original double cursor also represents every step exactly.
++        constexpr double scale = 0x1p32;
++        if (sound.Channels() == 1 && step >= 0x1p-9f && step <= length &&
++            length + double(step) < 0x1p21 && voice.Position >= 0. && voice.Position < 2. * length &&
++            std::trunc(voice.Position * scale) == voice.Position * scale)
++        {
++            const auto delta = static_cast<std::uint64_t>(step * scale);
++            auto pos = static_cast<std::uint64_t>(voice.Position * scale);
++            const auto end = static_cast<std::uint64_t>(length) << 32;
++            const float* samples = sound.Samples().data();
++            const bool loop = sound.Looping() == Looping::Forever;
++            for (int f = 0; f < frames; ++f)
++            {
++                if (pos >= end)
++                {
++                    if (!loop)
++                    {
++                        voice.Position = pos / scale;
++                        return false;
++                    }
++
++                    pos -= end;
++                }
++
++                const auto i = static_cast<unsigned>(pos >> 32);
++                const float t = static_cast<std::uint32_t>(pos) * 0x1p-32f;
++                const auto next = i + 1 < static_cast<unsigned>(length) ? i + 1 : (loop ? 0u : i);
++                const float value = samples[i] + (samples[next] - samples[i]) * t;
++                mix[2 * f] += value * left;
++                mix[2 * f + 1] += value * right;
++                pos += delta;
++            }
++
++            voice.Position = pos / scale;
++            return true;
++        }
++#endif
          for (int f = 0; f < frames; f++)
          {
 -            if (voice.Position >= sound.Frames())
@@ -195,7 +234,7 @@ index de871b91528a7f3a1d166de513cb19226b34dd14..ac4d5b0918bd52ac27f131d52bf94a8e
              auto [l, r] = Sample(sound, i);
              auto [nl, nr] = Sample(sound, next);
              mix[f * 2] += (l + (nl - l) * t) * left;
-@@ -345,9 +385,13 @@ namespace Mdk::Engine::Audio
+@@ -345,9 +424,13 @@ namespace Mdk::Engine::Audio
      AudioDevice::~AudioDevice()
      {
          EndRecording();
@@ -567,7 +606,7 @@ index 4ac20b88e69e32be88f8feffc705497536b43abe..732c5f119374dc2d0a4a5f9bd888c74e
      {
          auto seed = std::hash<std::string>{}(key.Program);
 diff --git a/src/engine/render/Renderer.h b/src/engine/render/Renderer.h
-index 22f32e8488f10f17970c758719ad6618c62fbcf5..6ed3bf5e6e476eb521de9076aa381ad8041a700b 100644
+index 22f32e8488f10f17970c758719ad6618c62fbcf5..56a51c4f7de3f7d90ac39959c21b524887c165e7 100644
 --- a/src/engine/render/Renderer.h
 +++ b/src/engine/render/Renderer.h
 @@ -9,7 +9,9 @@
@@ -607,18 +646,21 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..6ed3bf5e6e476eb521de9076aa381ad8
          // C#'s Dispose.
          ~Renderer();
          Renderer(const Renderer&) = delete;
-@@ -388,6 +403,10 @@ namespace Mdk::Engine::Render
+@@ -388,6 +403,13 @@ namespace Mdk::Engine::Render
  
          // An 8-bit index texture; frames of animated ones stacked vertically.
          int CreateIndexTexture(int width, int height, std::span<const byte> indices);
 +#ifdef MDK_PINEDRA
++        // Restrict only the next main 3D view, in canvas coordinates.
++        void ClipScene(RectangleF area);
++
 +        // Single-frame images with bounded UVs, streamed as BGRA rows.
 +        int CreateStreamTexture(int width, int height, std::span<const byte> indices, bool paletteAlpha = false);
 +#endif
  
          // New pixels for a texture of the same size (a video's frame, a fading palette).
          void UpdateTexture(int texture, int width, int height, std::span<const byte> pixels);
-@@ -540,6 +559,30 @@ namespace Mdk::Engine::Render
+@@ -540,6 +562,30 @@ namespace Mdk::Engine::Render
          long long ColourBytes() const;
  
      private:
@@ -649,7 +691,7 @@ index 22f32e8488f10f17970c758719ad6618c62fbcf5..6ed3bf5e6e476eb521de9076aa381ad8
          // ---- Renderer.cs ----
  
          static constexpr SDL_GPUTextureFormat ColourFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-@@ -1251,5 +1294,6 @@ namespace Mdk::Engine::Render
+@@ -1251,5 +1297,6 @@ namespace Mdk::Engine::Render
          SDL_GPUTexture* ColoursOf(const Render::Material& material) const;
  
          void DisposeColours();
@@ -783,7 +825,7 @@ index 0000000000000000000000000000000000000000..b7faf90e05ab4f84f964595a3222c9a2
 +    }
 +}
 diff --git a/src/game/Viewer.cpp b/src/game/Viewer.cpp
-index 64e0bff3e003746c5f46f470f584bd10a698f63b..dd36ac7a285ba033f0d48631c3d8171b8a5b5140 100644
+index 64e0bff3e003746c5f46f470f584bd10a698f63b..1baebe954d2c28b54c5d933861355c606fb15f80 100644
 --- a/src/game/Viewer.cpp
 +++ b/src/game/Viewer.cpp
 @@ -81,7 +81,6 @@ namespace Mdk::Game
@@ -794,7 +836,22 @@ index 64e0bff3e003746c5f46f470f584bd10a698f63b..dd36ac7a285ba033f0d48631c3d8171b
      using Engine::Render::Renderer;
      using Engine::Render::View;
      using Flow::Event;
-@@ -450,7 +449,7 @@ namespace Mdk::Game
+@@ -221,11 +220,10 @@ namespace Mdk::Game
+         _scripts->Option = ui.Settings().Gore ? 1 : 0;
+         _scripts->AirStrike->UsedUp = state.StrikeUsed;
+         _follow = std::make_shared<FollowCamera>(_space.get());
+-        auto scripts = _scripts;
+-        _follow->ClipView = [scripts](Vector3 from, Vector3 to) { return scripts->ClipView(from, to); };
++        // The viewer owns both. Capturing each other keeps the entire level alive after a reload.
++        _follow->ClipView = [this](Vector3 from, Vector3 to) { return _scripts->ClipView(from, to); };
+         _follow->SetLook(options.Look);
+-        auto follow = _follow;
+-        _scripts->ShakeRaised = [follow](float amount) { follow->RaiseShake(amount); };
++        _scripts->ShakeRaised = [this](float amount) { _follow->RaiseShake(amount); };
+         _kurt->Died = [this] { OnDied(); };
+         _scripts->LevelEnded = [this](ScriptRuntime::GameOver over)
+         {
+@@ -450,7 +448,7 @@ namespace Mdk::Game
              return paused == Event::None ? _next : paused;
          }
  
@@ -803,7 +860,7 @@ index 64e0bff3e003746c5f46f470f584bd10a698f63b..dd36ac7a285ba033f0d48631c3d8171b
          {
              _pause->Show();
              _ui.Window().CaptureMouse(Capture::Off);
-@@ -797,7 +796,21 @@ namespace Mdk::Game
+@@ -797,7 +795,21 @@ namespace Mdk::Game
          auto render = _ui.Dev->Profiler.Measure(Section::Scene);
          // The camera's arena covers the other drawn one (ArenaBand); Kurt and his board are in front.
          auto cameraArena = _scripts->CameraArena(camera.Position);
@@ -1124,7 +1181,7 @@ index 4c5ec9bded163c77ee322c1e79d157ff2836b0d5..35a29027bef2fafedcd64b2a523e1a1e
          Image _space;
          Image _moon;
 diff --git a/src/game/flow/Game.cpp b/src/game/flow/Game.cpp
-index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..41828ca943779c37893ff017841bd225b40f0f5f 100644
+index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..074a96d2eb1ed7bb4f409ae80055172470d29416 100644
 --- a/src/game/flow/Game.cpp
 +++ b/src/game/flow/Game.cpp
 @@ -15,7 +15,9 @@
@@ -1218,7 +1275,46 @@ index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..41828ca943779c37893ff017841bd225
                  Show([this]() { return std::make_shared<Menu::StatsScreen>(*_ui, *_state, *_saves, Menu::StatsPages::Briefing, std::nullopt); });
                  break;
              case Event::Statistics:
-@@ -588,6 +614,7 @@ namespace Mdk::Game::Flow
+@@ -502,13 +528,12 @@ namespace Mdk::Game::Flow
+         auto loading = Clock::now();
+         test.Level = _state->Level;
+         LoadProgress progress([&screen](float done) { screen.Show(done); });
+-        _viewer = std::make_shared<Viewer>(*_ui, test, *_state, progress);
++        _screen = std::make_shared<Viewer>(*_ui, test, *_state, progress);
+         if (_perf != nullptr)
+         {
+             _perf->Loaded(Since(loading));
+         }
+ 
+-        _screen = _viewer;
+         if (_firstLevel && _options.Save.has_value() && _saves->Write(*_options.Save, _state->Save(SaveKind::LevelStart)))
+         {
+             Console::WriteLine(std::format("Saved game {}: level {}", *_options.Save, _state->Level));
+@@ -517,9 +542,12 @@ namespace Mdk::Game::Flow
+ 
+     void Game::AfterLevel(Scripts::ScriptRuntime::GameOver over)
+     {
+-        if (_viewer != nullptr)
++        // Keep only the results when Show releases the outgoing level.
++        auto health = SaveGame::FullHealth;
++        if (auto viewer = dynamic_cast<Viewer*>(_screen.get()))
+         {
+-            _state->Stats = _viewer->Stats();
++            _state->Stats = viewer->Stats();
++            health = viewer->Health();
+         }
+ 
+         if (LevelFlow::AfterLevel(_state->Level, over) == LevelFlow::After::Menu)
+@@ -528,7 +556,7 @@ namespace Mdk::Game::Flow
+             return;
+         }
+ 
+-        ShowStream(_viewer != nullptr ? _viewer->Health() : SaveGame::FullHealth);
++        ShowStream(health);
+     }
+ 
+     void Game::ShowStream(int health)
+@@ -588,6 +616,7 @@ namespace Mdk::Game::Flow
          return 0;
      }
  
@@ -1226,7 +1322,7 @@ index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..41828ca943779c37893ff017841bd225
      int Game::DownloadTest(const std::string& url)
      {
          auto path = TempFileName();
-@@ -658,6 +685,7 @@ namespace Mdk::Game::Flow
+@@ -658,6 +687,7 @@ namespace Mdk::Game::Flow
          Console::WriteLine(std::format("HD textures: {}", result));
          return 0;
      }
@@ -1234,8 +1330,16 @@ index 8140d5626e21a8fbdeab80acb42915b0bfa4b3df..41828ca943779c37893ff017841bd225
  
      void Game::UseOnly(const std::vector<std::string>& mods)
      {
+@@ -796,7 +826,6 @@ namespace Mdk::Game::Flow
+         // GPU resources or the Ui goes before them.
+         _renderer->Overlay = nullptr;
+         _screen.reset();
+-        _viewer.reset();
+         _devView.reset();
+         _dev.reset();
+         _commands.reset();
 diff --git a/src/game/flow/Game.h b/src/game/flow/Game.h
-index 007401600c4e9ec59654483ff684eff1e26ad322..c189b81c64a76be83fd9b855a76a925b62e1d555 100644
+index 007401600c4e9ec59654483ff684eff1e26ad322..1110d5b40522eb31b292f6d227b94e720ee10418 100644
 --- a/src/game/flow/Game.h
 +++ b/src/game/flow/Game.h
 @@ -144,6 +144,7 @@ namespace Mdk::Game::Flow
@@ -1265,6 +1369,15 @@ index 007401600c4e9ec59654483ff684eff1e26ad322..c189b81c64a76be83fd9b855a76a925b
  
          enum class TestRun { No, Yes };
  
+@@ -198,8 +202,6 @@ namespace Mdk::Game::Flow
+         bool _firstLevel = true;
+         // The level shown takes its own screenshot (the first, with --level).
+         bool _levelShot = false;
+-        // The level that ended, for its counts.
+-        std::shared_ptr<Viewer> _viewer;
+         std::shared_ptr<DevTools::PerfLog> _perf;
+         std::shared_ptr<DevTools::DevUiView> _devView;
+         // The display as last logged: a change is logged again.
 diff --git a/src/game/flow/Settings.cpp b/src/game/flow/Settings.cpp
 index f460f7724033b83c4f5cc4aebe265ebdc56bdfb9..6c346a297b46c82b1770f0493799072ce5206be3 100644
 --- a/src/game/flow/Settings.cpp
@@ -1759,7 +1872,7 @@ index 578cbcd3e2bf0bbcdd1c976a9af2a52fd3f5b125..66fb0c9e25495e095c3b22707e6d6b6b
      private:
          // The queue has 4 entries (0x57ecf0).
 diff --git a/src/game/hud/SniperOverlay.cpp b/src/game/hud/SniperOverlay.cpp
-index fe577908efac68cd7a34535f3507e9562e0b613c..7074e33c77938ec05ba3eca6a6814f1b6ecc6317 100644
+index fe577908efac68cd7a34535f3507e9562e0b613c..8e674f5a8bbaf5efa35d13e136a3740cff4de332 100644
 --- a/src/game/hud/SniperOverlay.cpp
 +++ b/src/game/hud/SniperOverlay.cpp
 @@ -1,4 +1,5 @@
@@ -1768,7 +1881,45 @@ index fe577908efac68cd7a34535f3507e9562e0b613c..7074e33c77938ec05ba3eca6a6814f1b
  
  #include <algorithm>
  #include <format>
-@@ -323,11 +324,28 @@ namespace Mdk::Game::Hud
+@@ -27,6 +28,26 @@ namespace Mdk::Game::Hud
+         auto mask = Formats::SniperScreen::Mask(sprites);
+         _frame = Load(FrameImage, *CutView(*Formats::SniperScreen::Frame(sprites), *mask), Vector2::Zero());
+         _mask = Load(MaskImage, *mask, Vector2::Zero());
++#ifdef MDK_PINEDRA
++        // Index zero exposes the world. The three round views supply their
++        // own inset or solid backing, so exclude their holes from this bound.
++        int left = mask->Width, top = mask->Height, right = 0, bottom = 0;
++        for (int y = 0; y < mask->Height; ++y)
++        {
++            for (int x = 0; x < mask->Width; ++x)
++            {
++                if (mask->Indices[y * mask->Width + x] != 0 ||
++                    std::any_of(RoundViews.begin(), RoundViews.end(), [=](RectangleF r) { return r.Contains(x, y); }))
++                    continue;
++                left = std::min(left, x);
++                top = std::min(top, y);
++                right = std::max(right, x + 1);
++                bottom = std::max(bottom, y + 1);
++            }
++        }
++        _opening = RectangleF::FromLTRB(left, top, right, bottom);
++        _opening.Offset(View.X, View.Y);
++#endif
+         auto cross = sprites.GetAnimation(Cross)->GetFrame(0);
+         _cross = Load(Mods::CanvasImages::FrameName(Cross, 0), *cross.Image,
+             Vector2(static_cast<float>(cross.HotspotX), static_cast<float>(cross.HotspotY)));
+@@ -175,6 +196,10 @@ namespace Mdk::Game::Hud
+ 
+         const auto& hud = *_shown;
+         auto [scale, left] = Placement(canvasWidth);
++#ifdef MDK_PINEDRA
++        if (!_opening.IsEmpty())
++            _renderer.ClipScene({left + _opening.X * scale, _opening.Y * scale, _opening.Width * scale, _opening.Height * scale});
++#endif
+         if (left > 0.f)
+         {
+             _renderer.FillRect(RectangleF(0.f, 0.f, MathF::Ceiling(left), Renderer::CanvasHeight), Black);
+@@ -323,11 +348,28 @@ namespace Mdk::Game::Hud
      void SniperOverlay::DrawNumber(const Screen& screen, int value, Vector2 at)
      {
          auto text = std::to_string(Math::Clamp(value, 0, MaxNumber));
@@ -1798,6 +1949,20 @@ index fe577908efac68cd7a34535f3507e9562e0b613c..7074e33c77938ec05ba3eca6a6814f1b
              x += DigitWidth;
          }
      }
+diff --git a/src/game/hud/SniperOverlay.h b/src/game/hud/SniperOverlay.h
+index 8914e25c71d36ea6dd1841c1a6a53f744abb8665..e2f75a6b42bd3ace22446424e93b06ed2ca7e968 100644
+--- a/src/game/hud/SniperOverlay.h
++++ b/src/game/hud/SniperOverlay.h
+@@ -173,6 +173,9 @@ namespace Mdk::Game::Hud
+         std::shared_ptr<Mods::ModImages> _mods;
+         Image _frame;
+         Image _mask;
++#ifdef MDK_PINEDRA
++        RectangleF _opening;
++#endif
+         Image _cross;
+         Image _gauge;
+         Image _weapon;
 diff --git a/src/game/kurt/KurtSprite.cpp b/src/game/kurt/KurtSprite.cpp
 index b75815687362d7961f9b95a48a56b5fe8c296d90..f09999858a20c642d9c0033b5ed8cc806f7582a3 100644
 --- a/src/game/kurt/KurtSprite.cpp

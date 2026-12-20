@@ -40,3 +40,7 @@ set_target_properties(mdk-cpu-bench PROPERTIES SKIP_BUILD_RPATH TRUE)
 add_executable(mdk-test-pad EXCLUDE_FROM_ALL test-pad.cpp)
 target_link_libraries(mdk-test-pad PRIVATE game)
 set_target_properties(mdk-test-pad PROPERTIES SKIP_BUILD_RPATH TRUE)
+
+add_executable(mdk-test-audio EXCLUDE_FROM_ALL test-audio.cpp)
+target_link_libraries(mdk-test-audio PRIVATE game)
+set_target_properties(mdk-test-audio PROPERTIES SKIP_BUILD_RPATH TRUE)

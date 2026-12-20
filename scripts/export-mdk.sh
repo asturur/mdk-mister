@@ -8,6 +8,10 @@ if [[ $# -gt 1 || ( $# -eq 1 && $1 != --check ) ]]; then
     exit 2
 fi
 base=$(git -C mdk-sdl rev-parse HEAD)
+if [[ $(git -C mdk-sdl branch --show-current) == pinedra-mister ]] &&
+   git -C mdk-sdl merge-base --is-ancestor "$MDK_REV" HEAD; then
+    base=$MDK_REV
+fi
 if [[ $base != $MDK_REV && $(git -C mdk-sdl rev-parse 'HEAD^{tree}') != "$MDK_SNAPSHOT_TREE" ]]; then
     echo "Unexpected MDK base" >&2
     exit 1

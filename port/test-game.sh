@@ -13,13 +13,18 @@ fi
 test ! -e "$out/mdk/game-data"
 test ! -e "$out/Scripts"
 test ! -e "$out/mdk/launcher.sh"
-test "$(find "$out" -iname '*.mgl' | wc -l)" -eq 2
-test "$(find "$out/_Other" -type f | wc -l)" -eq 2
+test "$(find "$out/_Pinedra Collection" -iname '*.mgl' | wc -l)" -eq 2
+test "$(find "$out/_Pinedra Collection" -type f | wc -l)" -eq 2
 test -x "$out/mdk/start-game.sh"
 for profile in HDMI CRT; do
-    entry="$out/_Other/MDK $profile.mgl"
-    grep -qF '<rbf>mdk/core/PinedraMDK</rbf>' "$entry"
+    entry="$out/_Pinedra Collection/MDK $profile.mgl"
+    mode=$(echo "$profile" | tr '[:upper:]' '[:lower:]')
+    grep -qF '<rbf>pinedra/config/Pinedra Collection</rbf>' "$entry"
     grep -qF "<setname same_dir=\"1\">MDK $profile</setname>" "$entry"
+    grep -qxF "MDK $profile|mdk/$mode.sh" "$out/pinedra/cores.d/mdk.txt"
+    test -x "$out/mdk/$mode.sh"
+    grep -qF '<rbf>mdk/core/PinedraMDK</rbf>' "$out/mdk/core/$mode.mgl"
+    grep -qF "<setname same_dir=\"1\">MDK $profile</setname>" "$out/mdk/core/$mode.mgl"
 done
 docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /tmp \
     -e TOUR="${TOUR:-0}" -e SEED="${SEED:-1}" -v "$out:/card:ro" -v "$PWD/build/game:/test:ro" \
@@ -27,6 +32,10 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     -e LD_LIBRARY_PATH=/card/mdk/lib -e LD_BIND_NOW=1 -e MDK_DATA_DIR=/data -e MDK_USER_DIR=/tmp/user \
     debian:bullseye-slim sh -ec '
     /test/mdk-test-pad
+    /test/mdk-test-audio
+    test "$(wc -c < /tmp/mono.wav)" -gt 44
+    cmp /tmp/mono.wav /tmp/stereo.wav
+    echo "Mono and stereo reference mixes match"
     for mode in hdmi crt; do
         /card/mdk/$mode.sh --check > /tmp/profile
         case "$mode" in
@@ -65,6 +74,11 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
     video_test --level=3 --fps=60 --wait=1.6 --press=Pad.Start@0.8,Pad.Start@1.2
     grep -q "^Menu: Resume" /tmp/video.log
     export MDK_USER_DIR=/tmp/user
+    # Capture while the three projectile cameras and the clip are on screen.
+    video_test --level=3 --at=0,120,138.2,75.5 --sniper=1,9 --fire --trace --fps=60 --wait=1.9
+    for slot in 0 1 2; do
+        grep -q "^blend round 1[.]900 $slot " /tmp/video.log
+    done
     video_test --menu --options --press=Menu.Accept@0.3,Menu.Right@0.5,Menu.Right@0.6,Menu.Right@0.7,Menu.Right@0.8,Menu.Right@0.9,Menu.Right@1,Menu.Down@1.2,Menu.Accept@1.4,Menu.Down@1.5,Menu.Right@1.6,Menu.Down@1.8,Menu.Right@2,Menu.Down@2.2,Menu.Accept@2.4 --wait=2.7
     grep -Fqx "Menu: Resolution: 800x600 (4:3) | FPS cap: 60 | HUD scale: 1x | Bilinear: Off | Mipmaps: Off | MSAA: On | Back" /tmp/video.log
     for size in 800x600 960x720 640x360 960x540 1280x720 640x480 720x540; do
@@ -148,3 +162,4 @@ docker run --rm --ulimit core=0 --platform linux/arm/v7 --network none --tmpfs /
         grep -q "unsupported=0 dropped=0 overflow=0" /tmp/log
         if grep -Eq "(unsupported|dropped|overflow)=[1-9]" /tmp/log; then exit 1; fi
     done'
+bash port/test-transition.sh

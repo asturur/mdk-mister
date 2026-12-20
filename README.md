@@ -13,11 +13,10 @@ the patched MDK engine if the official checkout becomes unavailable. Run
 
 ## Build
 
-Use a macOS or Linux machine with Bash, Git, GitHub CLI, CMake 3.22+, Ninja, Python 3, pip, shasum, tar, zip and unzip. The tested cross-compiler is Zig 0.16.0.
+Use a macOS or Linux machine with Bash, Git, curl, CMake 3.22+, Ninja, Python 3, pip, shasum, tar, zip and unzip. The tested cross-compiler is Zig 0.16.0.
 
 ```sh
-gh auth status
-gh repo clone asturur/mdk-mister
+git clone https://github.com/asturur/mdk-mister.git
 cd mdk-mister
 bash scripts/setup.sh
 python3 -m pip install --no-deps --only-binary=:all: --target .tools ziglang==0.16.0
@@ -30,9 +29,9 @@ If Zig 0.16.0 is already installed, set `ZIG` to its absolute path and skip the 
 
 1. Extract the zip to the root of your MiSTer SD card.
 2. Copy your original `TRAVERSE`, `MISC`, `STREAM` and `FALL3D` folders into `/media/fat/mdk/game-data/`.
-3. The only menu entries are **Other → MDK HDMI** and **Other → MDK CRT**. These MGLs load the FPGA core and select its display profile. The ARM game needs a separate start command.
+3. With Pinedra Collection installed, select **Pinedra Collection → MDK HDMI** or **Pinedra Collection → MDK CRT**. The Collection launcher reads `pinedra/cores.d/mdk.txt` and starts the game automatically.
 
-For an external integration such as Zaparoo, the on-demand commands are `/media/fat/mdk/start-game.sh hdmi` and `/media/fat/mdk/start-game.sh crt`. Each uses the matching MGL if already active or loads it first. The package installs no Scripts entries, boot hooks or background watcher. Without an ARM start command, selecting an MGL alone can leave a black screen.
+For standalone use, the on-demand commands are `/media/fat/mdk/start-game.sh hdmi` and `/media/fat/mdk/start-game.sh crt`. They use the bundled SDK core through private shortcuts in `mdk/core/`. The package adds no boot hook or watcher.
 
 Open **Options → Video** from the main menu or while paused. Use Left, Right or Accept to change a setting. MDK saves these choices in `mdk/user/settings.cfg`. The default is 800 × 600 at 60 fps with a 1× HUD.
 
